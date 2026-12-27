@@ -51,12 +51,12 @@ in
       type = lib.types.package;
       default = pkgs.callPackage ./package.nix { };
       defaultText = lib.literalExpression "pkgs.callPackage ./package.nix { }";
-      description = "The Paperclip package (built with the consumer's nixpkgs).";
+      description = "The Paperclip package (built with the consumer's nixpkgs). An override must expose `passthru.deps` (the node_modules FOD) and `passthru.nodejs`.";
     };
     host = lib.mkOption {
       type = lib.types.str;
       default = "127.0.0.1";
-      description = "Listen address (`HOST`). `PAPERCLIP_BIND` is derived from it.";
+      description = "Listen address (`HOST`). `PAPERCLIP_BIND` is derived from it. Upstream binds IPv4 only: any loopback host (incl. `::1`) binds 127.0.0.1 and `::` binds 0.0.0.0; other addresses or hostnames are passed to listen as-is.";
     };
     port = lib.mkOption {
       type = lib.types.port;

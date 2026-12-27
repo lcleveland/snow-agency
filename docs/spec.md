@@ -116,8 +116,8 @@ All under `services.paperclip`. File options take absolute path strings outside 
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `enable` | bool | `false` | Run the service. |
-| `package` | package | `pkgs.callPackage ./nix/package.nix {}` | Paperclip package, built with the consumer's pkgs. |
-| `host` | str | `"127.0.0.1"` | Listen address. `HOST`; `PAPERCLIP_BIND` is derived from it. |
+| `package` | package | `pkgs.callPackage ./nix/package.nix {}` | Paperclip package, built with the consumer's pkgs. Must expose `passthru.deps` and `passthru.nodejs`. |
+| `host` | str | `"127.0.0.1"` | Listen address. `HOST`; `PAPERCLIP_BIND` is derived from it (`loopback`, `lan` for `0.0.0.0`/`::`, else `custom`). Upstream binds IPv4 only: `::1` binds 127.0.0.1, `::` binds 0.0.0.0. ([#15](https://github.com/lcleveland/snow-agency/issues/15)) |
 | `port` | port | `3100` | `PORT`. |
 | `deploymentMode` | enum `local_trusted`, `authenticated` | `"local_trusted"` | `PAPERCLIP_DEPLOYMENT_MODE`. |
 | `exposure` | enum `private`, `public` | `"private"` | `PAPERCLIP_DEPLOYMENT_EXPOSURE`. |
@@ -173,7 +173,7 @@ Environment (fixed by the module unless noted):
 
 `PATH` (`systemd.services.paperclip.path`): NixOS default service path (includes `systemd` for `systemd-notify`), the Node used by the package (the ACP shims `exec node`), `pkgs.git` (always; workspace services call git, as nixpkgs gitea does), and the `package` of each enabled adapter. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 
-`ExecStart`: a `writeShellScript` that exports each present credential from `$CREDENTIALS_DIRECTORY`, then `exec node <package>/lib/paperclip/node_modules/@paperclipai/server/dist/index.js`:
+`ExecStart`: a `writeShellScript` that exports each present credential from `$CREDENTIALS_DIRECTORY`, then `exec node <package.deps>/node_modules/@paperclipai/server/dist/index.js` (the FOD path, as `bin/paperclip-server` uses; through the `lib/paperclip/node_modules` symlink the server's main-module guard fails and it exits 0 without starting) ([#15](https://github.com/lcleveland/snow-agency/issues/15)):
 
 | Credential (`LoadCredential=`) | Source option | Exported as |
 |---|---|---|
