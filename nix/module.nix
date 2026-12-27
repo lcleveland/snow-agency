@@ -286,7 +286,11 @@ in
         PAPERCLIP_AUTH_DISABLE_SIGN_UP = lib.boolToString cfg.auth.disableSignUp;
         PAPERCLIP_ADAPTERS_FILE = "${adaptersFile}";
       } // lib.optionalAttrs db.createLocally {
-        DATABASE_URL = "postgres://${db.user}@/${db.name}?host=/run/postgresql";
+        # Socket via PGHOST/PGUSER: Node's URL parser rejects userinfo with an empty host, and postgres.js ignores ?host=.
+        # shortcut: assumes the default socket dir; derive from unix_socket_directories if an operator changes it.
+        DATABASE_URL = "postgres:///${db.name}";
+        PGHOST = "/run/postgresql";
+        PGUSER = db.user;
       } // lib.optionalAttrs (cfg.publicUrl != null) {
         PAPERCLIP_PUBLIC_URL = cfg.publicUrl;
       } // cfg.environment;

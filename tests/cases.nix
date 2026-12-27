@@ -44,7 +44,9 @@ in
         PAPERCLIP_AUTH_DISABLE_SIGN_UP = "false";
         DATABASE_POOL_MAX = "10";
         DATABASE_DEDICATED_CONNECTION_MAX = "8";
-        DATABASE_URL = "postgres://paperclip@/paperclip?host=/run/postgresql";
+        DATABASE_URL = "postgres:///paperclip";
+        PGHOST = "/run/postgresql";
+        PGUSER = "paperclip";
         PAPERCLIP_PG_DUMP_PATH = "${c.services.postgresql.package}/bin/pg_dump";
       } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" "PAPERCLIP_ADAPTERS_FILE" ]))
       (is "no PAPERCLIP_CONFIG" (!(env c) ? PAPERCLIP_CONFIG))
@@ -176,7 +178,7 @@ in
       (eq "no database-url credential" [ ] (sc c).LoadCredential)
       (lacks "no DATABASE_URL in wrapper" "DATABASE_URL" (script c))
       (is "max_connections untouched" (!(c.services.postgresql.settings ? max_connections)))
-      (contains "cli exports unit DATABASE_URL" "DATABASE_URL='postgres://paperclip@/paperclip?host=/run/postgresql'" (cli c))
+      (contains "cli exports unit DATABASE_URL" "DATABASE_URL=postgres:///paperclip" (cli c))
     ];
   };
   # nixpkgs ensureDBOwnership only works when the DB is named after the role.
