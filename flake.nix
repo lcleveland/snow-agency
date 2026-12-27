@@ -9,7 +9,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, ... }:
+  outputs = { self, nixpkgs, hermes-agent, ... }:
     let
       inherit (nixpkgs) lib;
       pkgs = import nixpkgs {
@@ -24,7 +24,7 @@
       };
       overlays.default = final: _: { paperclip = final.callPackage ./nix/package.nix { }; };
       nixosModules = rec {
-        paperclip = ./nix/module.nix;
+        paperclip = lib.modules.importApply ./nix/module.nix { inherit hermes-agent; };
         default = paperclip;
       };
     };

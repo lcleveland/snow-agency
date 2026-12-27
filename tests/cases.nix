@@ -1,6 +1,6 @@
 # Each case: config = module config merged over a base with enable = true; check = config -> [ result ].
 # Expected values are literals from docs/spec.md, not recomputed from the module.
-{ lib, is, eq, asserts, clean, warns }:
+{ lib, is, eq, asserts, clean, warns, hermesMinimal }:
 let
   svc = c: c.systemd.services.paperclip;
   sc = c: (svc c).serviceConfig;
@@ -30,6 +30,7 @@ in
       (eq "env" {
         HOME = "/var/lib/paperclip";
         PAPERCLIP_HOME = "/var/lib/paperclip";
+        HERMES_HOME = "/var/lib/paperclip/.hermes";
         PAPERCLIP_INSTANCE_ID = "default";
         PAPERCLIP_DEPLOYMENT_MODE = "local_trusted";
         PAPERCLIP_DEPLOYMENT_EXPOSURE = "private";
@@ -257,11 +258,23 @@ in
   };
   # Assertion 6
   adapterNullPackage = {
-    config.services.paperclip.adapters = { grok_local.enable = true; kimi_local.enable = true; hermes_local.enable = true; };
-    check = c: [ (asserts ".*grok_local.*" c) (asserts ".*kimi_local.*" c) (asserts ".*hermes_local.*" c) ];
+    config.services.paperclip.adapters = { grok_local.enable = true; kimi_local.enable = true; };
+    check = c: [ (asserts ".*grok_local.*" c) (asserts ".*kimi_local.*" c) ];
   };
   adapterOperatorPackage = {
     config = { pkgs, ... }: { services.paperclip.adapters.kimi_local = { enable = true; package = pkgs.hello; }; };
     check = c: [ (clean c) (is "operator package on PATH" (lib.any (p: lib.getName p == "hello") (svc c).path)) ];
+  };
+  # Hermes
+  hermesLocal = {
+    config.services.paperclip.adapters.hermes_local.enable = true;
+    check = c: [
+      (clean c)
+      (eq "hermes_local default package is hermes-agent minimal" hermesMinimal.drvPath c.services.paperclip.adapters.hermes_local.package.drvPath)
+      (is "hermes minimal on PATH" (lib.elem hermesMinimal.drvPath (map (p: p.drvPath) (svc c).path)))
+      (eq "HERMES_HOME" "/var/lib/paperclip/.hermes" (env c).HERMES_HOME)
+      (eq "ollama untouched" false c.services.ollama.enable)
+      (eq "adapters file" [ { adapterType = "hermes_local"; enabled = true; } ] (builtins.fromJSON (adaptersJson c)))
+    ];
   };
 }

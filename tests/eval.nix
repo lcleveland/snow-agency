@@ -29,7 +29,10 @@ let
   clean = c: is "no failed assertions, got ${builtins.toJSON (failedAssertions c)}" (failedAssertions c == [ ]);
   warns = re: c: is "warning matching '${re}' expected; got ${builtins.toJSON c.warnings}" (hasMatch re c.warnings);
 
-  cases = import ./cases.nix { inherit lib is eq asserts clean warns; };
+  cases = import ./cases.nix {
+    inherit lib is eq asserts clean warns;
+    hermesMinimal = flake.inputs.hermes-agent.packages.x86_64-linux.minimal; # spec default, independent of the module
+  };
 
   run = name: case:
     let c = eval case.config;
