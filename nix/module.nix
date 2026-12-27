@@ -1,6 +1,8 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.paperclip;
+  db = cfg.database;
+  pg = config.services.postgresql;
   stateDir = "/var/lib/paperclip";
   secretsDir = "${stateDir}/instances/default/secrets";
 
@@ -13,6 +15,7 @@ let
 
   # LoadCredential name -> { file (option value, null = absent); var (exported as) }.
   credentials = {
+    database-url = { file = if db.createLocally then null else db.urlFile; var = "DATABASE_URL"; };
     agent-jwt-secret = { file = cfg.auth.agentJwtSecretFile; var = "PAPERCLIP_AGENT_JWT_SECRET"; };
   };
   presentCredentials = lib.filterAttrs (_: c: c.file != null) credentials;
@@ -84,6 +87,28 @@ in
         `${secretsDir}/` (mode 0600) and reused.
       '';
     };
+    database = {
+      createLocally = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Provision a local PostgreSQL DB with peer auth.";
+      };
+      name = lib.mkOption {
+        type = lib.types.str;
+        default = "paperclip";
+        description = "Local DB name.";
+      };
+      user = lib.mkOption {
+        type = lib.types.str;
+        default = "paperclip";
+        description = "Local DB role. Must equal the system user.";
+      };
+      urlFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = "External mode: absolute path of a file holding `DATABASE_URL`, loaded with LoadCredential.";
+      };
+    };
     environmentFiles = lib.mkOption {
       type = lib.types.listOf lib.types.path;
       default = [ ];
@@ -111,6 +136,18 @@ in
         assertion = !(cfg.environment ? PAPERCLIP_ADAPTERS || cfg.environment ? PAPERCLIP_RUNNER_BINARY);
         message = "services.paperclip.environment must not set PAPERCLIP_ADAPTERS or PAPERCLIP_RUNNER_BINARY (use the adapter toggles).";
       }
+      {
+        assertion = db.createLocally -> db.user == "paperclip";
+        message = "services.paperclip: database.createLocally requires database.user = \"paperclip\" (peer auth maps the system user to the DB role), got \"${db.user}\".";
+      }
+      {
+        assertion = !db.createLocally -> db.urlFile != null;
+        message = "services.paperclip: database.createLocally = false requires database.urlFile.";
+      }
+      {
+        assertion = db.createLocally -> lib.versionAtLeast pg.package.version "15";
+        message = "services.paperclip: the local database needs PostgreSQL >= 15 (migrations use NULLS NOT DISTINCT), but services.postgresql.package is ${pg.package.version}. Set services.postgresql.package (and migrate the cluster); this module never sets it.";
+      }
     ];
 
     warnings = lib.optional (badRwPaths != [ ])
@@ -119,6 +156,15 @@ in
     services.paperclip.environment = lib.mapAttrs (_: lib.mkDefault) {
       DATABASE_POOL_MAX = "10";
       DATABASE_DEDICATED_CONNECTION_MAX = "8";
+      # A newer pg_dump dumps older servers; backup-lib falls back to its JS dumper on failure.
+      # shortcut: newest major pinned by hand, bump when nixpkgs adds one.
+      PAPERCLIP_PG_DUMP_PATH = if db.createLocally then "${pg.package}/bin/pg_dump" else "${pkgs.postgresql_19}/bin/pg_dump";
+    };
+
+    services.postgresql = lib.mkIf db.createLocally {
+      enable = true;
+      ensureDatabases = [ db.name ];
+      ensureUsers = [{ name = db.user; ensureDBOwnership = true; }];
     };
 
     users.users.paperclip = {
@@ -131,8 +177,9 @@ in
     systemd.services.paperclip = {
       description = "Paperclip";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" ];
+      after = [ "network-online.target" ] ++ lib.optional db.createLocally "postgresql.target";
       wants = [ "network-online.target" ];
+      requires = lib.optional db.createLocally "postgresql.target";
       path = [ cfg.package.nodejs pkgs.git ];
 
       environment = {
@@ -145,6 +192,8 @@ in
         PAPERCLIP_BIND = bindMode;
         PORT = toString cfg.port;
         PAPERCLIP_MIGRATION_AUTO_APPLY = "true";
+      } // lib.optionalAttrs db.createLocally {
+        DATABASE_URL = "postgres://${db.user}@/${db.name}?host=/run/postgresql";
       } // lib.optionalAttrs (cfg.publicUrl != null) {
         PAPERCLIP_PUBLIC_URL = cfg.publicUrl;
       } // cfg.environment;
