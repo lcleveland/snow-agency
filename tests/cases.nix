@@ -7,6 +7,7 @@ let
   env = c: (svc c).environment;
   script = c: builtins.readFile (sc c).ExecStart; # builds the tiny wrapper (IFD)
   contains = msg: needle: hay: is "${msg}: '${needle}' not found" (lib.hasInfix needle hay);
+  adaptersJson = c: builtins.readFile (env c).PAPERCLIP_ADAPTERS_FILE;
   lacks = msg: needle: hay: is "${msg}: '${needle}' should be absent" (!lib.hasInfix needle hay);
 in
 {
@@ -40,7 +41,7 @@ in
         DATABASE_DEDICATED_CONNECTION_MAX = "8";
         DATABASE_URL = "postgres://paperclip@/paperclip?host=/run/postgresql";
         PAPERCLIP_PG_DUMP_PATH = "${c.services.postgresql.package}/bin/pg_dump";
-      } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" ]))
+      } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" "PAPERCLIP_ADAPTERS_FILE" ]))
       (is "no PAPERCLIP_CONFIG" (!(env c) ? PAPERCLIP_CONFIG))
       (is "git on PATH" (lib.any (p: lib.getName p == "git") (svc c).path))
       (is "node on PATH" (lib.any (p: lib.getName p == "nodejs") (svc c).path))
@@ -215,5 +216,52 @@ in
   rwPathsOk = {
     config.systemd.services.paperclip.serviceConfig.ReadWritePaths = "/srv/repos /var/lib/other";
     check = c: [ (eq "warnings" [ ] c.warnings) ];
+  };
+
+  # Adapter toggles
+  adaptersNone = {
+    config = { };
+    check = c: [
+      (eq "adapters file" "[]" (adaptersJson c))
+      (is "no adapter CLI on PATH" (lib.all (p: !lib.elem (lib.getName p) [ "claude-code" "codex" "gemini-cli" ]) (svc c).path))
+      (eq "no engine overrides" [ ] (lib.filter (k: (env c) ? ${k}) [ "CLAUDE_CODE_EXECUTABLE" "CODEX_PATH" "PAPERCLIP_RUNNER_BINARY" ]))
+      (eq "no unsupported toggles" [ ] (lib.filter (k: c.services.paperclip.adapters ? ${k}) [ "paperclip_runner" "copilot" "copilot_local" "acpx_local" ]))
+      (eq "no package on no-CLI types" [ ] (lib.filter (k: c.services.paperclip.adapters.${k} ? package)
+        [ "cursor_cloud" "hermes_gateway" "openclaw_gateway" "process" "http" ]))
+      (eq "package defaults" {
+        codex_local = "codex"; gemini_local = "gemini-cli";
+        opencode_local = "opencode"; pi_local = "pi-coding-agent";
+      } (lib.mapAttrs (_: a: lib.getName a.package) (lib.getAttrs
+        [ "codex_local" "gemini_local" "opencode_local" "pi_local" ] c.services.paperclip.adapters)))
+      (eq "null defaults" [ null null ] (map (k: c.services.paperclip.adapters.${k}.package) [ "kimi_local" "grok_local" ]))
+    ];
+  };
+  adaptersSome = {
+    config = {
+      nixpkgs.config = lib.mkForce { allowUnfreePredicate = p: lib.elem (lib.getName p) [ "paperclip" "claude-code" "cursor-cli" ]; };
+      services.paperclip.adapters = {
+        claude_local.enable = true; codex_local.enable = true; gemini_local.enable = true;
+        cursor.enable = true; process.enable = true; hermes_gateway.enable = true;
+      };
+    };
+    check = c: [
+      (clean c)
+      (eq "adapters file" (map (t: { adapterType = t; enabled = true; })
+        [ "claude_local" "codex_local" "cursor" "gemini_local" "hermes_gateway" "process" ])
+        (lib.sort (a: b: a.adapterType < b.adapterType) (builtins.fromJSON (adaptersJson c))))
+      (is "CLIs on PATH" (lib.all (n: lib.any (p: lib.getName p == n) (svc c).path) [ "claude-code" "codex" "gemini-cli" ]))
+      (is "node still on PATH" (lib.any (p: lib.getName p == "nodejs") (svc c).path))
+      (is "cursor exposes bin/agent" (lib.any (p: builtins.pathExists "${p}/bin/agent") (svc c).path))
+      (eq "no engine overrides" [ ] (lib.filter (k: (env c) ? ${k}) [ "CLAUDE_CODE_EXECUTABLE" "CODEX_PATH" "PAPERCLIP_RUNNER_BINARY" ]))
+    ];
+  };
+  # Assertion 6
+  adapterNullPackage = {
+    config.services.paperclip.adapters = { grok_local.enable = true; kimi_local.enable = true; hermes_local.enable = true; };
+    check = c: [ (asserts ".*grok_local.*" c) (asserts ".*kimi_local.*" c) (asserts ".*hermes_local.*" c) ];
+  };
+  adapterOperatorPackage = {
+    config = { pkgs, ... }: { services.paperclip.adapters.kimi_local = { enable = true; package = pkgs.hello; }; };
+    check = c: [ (clean c) (is "operator package on PATH" (lib.any (p: lib.getName p == "hello") (svc c).path)) ];
   };
 }

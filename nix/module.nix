@@ -39,6 +39,40 @@ let
     exec node ${cfg.package.deps}/node_modules/@paperclipai/server/dist/index.js
   '';
 
+  # Adapter toggles: type -> `package` option (null = the type has no CLI, so no option).
+  adapterPkg = default: text: lib.mkOption {
+    type = lib.types.nullOr lib.types.package;
+    inherit default;
+    defaultText = lib.literalExpression text;
+    description = "CLI put on the unit `PATH`.";
+  };
+  # nixpkgs ships `cursor-agent`; the adapter's default command is `agent`.
+  cursorAgent = pkgs.symlinkJoin {
+    name = "cursor-agent";
+    paths = [ pkgs.cursor-cli ];
+    postBuild = "ln -s cursor-agent $out/bin/agent";
+  };
+  adapterTypes = {
+    claude_local = adapterPkg pkgs.claude-code "pkgs.claude-code";
+    codex_local = adapterPkg pkgs.codex "pkgs.codex";
+    gemini_local = adapterPkg pkgs.gemini-cli "pkgs.gemini-cli";
+    kimi_local = adapterPkg null "null";
+    grok_local = adapterPkg null "null";
+    opencode_local = adapterPkg pkgs.opencode "pkgs.opencode";
+    pi_local = adapterPkg pkgs.pi-coding-agent "pkgs.pi-coding-agent";
+    cursor = adapterPkg cursorAgent "pkgs.cursor-cli wrapped to expose bin/agent";
+    hermes_local = adapterPkg null "null"; # placeholder: the Hermes ticket sets the hermes-agent default
+    cursor_cloud = null;
+    hermes_gateway = null;
+    openclaw_gateway = null;
+    process = null;
+    http = null;
+  };
+  enabledAdapters = lib.filterAttrs (_: a: a.enable) cfg.adapters;
+  nullPackageAdapters = lib.attrNames (lib.filterAttrs (_: a: a ? package && a.package == null) enabledAdapters);
+  adaptersFile = pkgs.writeText "paperclip-adapters.json"
+    (builtins.toJSON (lib.mapAttrsToList (type: _: { adapterType = type; enabled = true; }) enabledAdapters));
+
   # Warning 1: ReadWritePaths on sensitive roots.
   rwPaths = map (p: lib.removePrefix "-" p)
     (lib.concatMap (lib.splitString " ") (lib.toList (config.systemd.services.paperclip.serviceConfig.ReadWritePaths or [ ])));
@@ -114,6 +148,9 @@ in
       default = [ ];
       description = "systemd `EnvironmentFile=`s, e.g. for provider keys or `DATABASE_URL`.";
     };
+    adapters = lib.mapAttrs (type: package:
+      { enable = lib.mkEnableOption "the `${type}` adapter (adds it to the allowlist and its CLI to `PATH`)"; }
+      // lib.optionalAttrs (package != null) { inherit package; }) adapterTypes;
     environment = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
@@ -135,6 +172,10 @@ in
       {
         assertion = !(cfg.environment ? PAPERCLIP_ADAPTERS || cfg.environment ? PAPERCLIP_RUNNER_BINARY);
         message = "services.paperclip.environment must not set PAPERCLIP_ADAPTERS or PAPERCLIP_RUNNER_BINARY (use the adapter toggles).";
+      }
+      {
+        assertion = nullPackageAdapters == [ ];
+        message = "services.paperclip.adapters: enabled adapters need a package: ${lib.concatMapStringsSep ", " (t: "adapters.${t}.package") nullPackageAdapters}.";
       }
       {
         assertion = db.createLocally -> db.user == "paperclip";
@@ -185,7 +226,8 @@ in
       after = [ "network-online.target" ] ++ lib.optional db.createLocally "postgresql.target";
       wants = [ "network-online.target" ];
       requires = lib.optional db.createLocally "postgresql.target";
-      path = [ cfg.package.nodejs pkgs.git ];
+      path = [ cfg.package.nodejs pkgs.git ]
+        ++ lib.filter (p: p != null) (lib.mapAttrsToList (_: a: a.package or null) enabledAdapters);
 
       environment = {
         HOME = stateDir;
@@ -197,6 +239,7 @@ in
         PAPERCLIP_BIND = bindMode;
         PORT = toString cfg.port;
         PAPERCLIP_MIGRATION_AUTO_APPLY = "true";
+        PAPERCLIP_ADAPTERS_FILE = "${adaptersFile}";
       } // lib.optionalAttrs db.createLocally {
         DATABASE_URL = "postgres://${db.user}@/${db.name}?host=/run/postgresql";
       } // lib.optionalAttrs (cfg.publicUrl != null) {
