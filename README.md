@@ -1,2 +1,2 @@
-# itera.paperclip
-Paperclip support for itera
+# snow-agency
+Run Paperclip AI agent companies on NixOS.
