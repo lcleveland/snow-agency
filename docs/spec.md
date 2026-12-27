@@ -1,6 +1,6 @@
 # snow-agency MVP implementation spec
 
-Status: locked for the MVP. This file compiles decisions from the closed tickets of the map ([#1](https://github.com/lcleveland/snow-agency/issues/1)). It makes no new decisions. Anything undecided is marked `TODO(decision)` and goes back on the map as a ticket.
+Status: locked for the MVP. This file compiles decisions from the closed tickets of the map ([#1](https://github.com/lcleveland/snow-agency/issues/1)). It makes no new decisions. Gaps found while compiling were decided in [Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22).
 
 Source tickets (cited below by short name):
 
@@ -37,7 +37,7 @@ Repo layout: `flake.nix`, `nix/package.nix`, `nix/package.json`, `nix/package-lo
 
 Inputs:
 
-- `nixpkgs`. `TODO(decision)`: the branch is not specified by any ticket. It only affects this flake's own `packages`; consumers follow their own.
+- `nixpkgs`: `github:NixOS/nixpkgs/nixos-unstable` (needs node ≥ 24.11). It only affects this flake's own `packages`; consumers follow their own. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 - `hermes-agent` = `github:NousResearch/hermes-agent/<release tag>` with `inputs.nixpkgs.follows = "nixpkgs"`. Pinned to release tags only.
 
 Outputs (nothing else; no devShell, checks or formatter for the MVP):
@@ -133,14 +133,12 @@ All under `services.paperclip`. File options take absolute path strings outside 
 | `database.urlFile` | null or path | `null` | External mode: file holding `DATABASE_URL` (LoadCredential). No plain `url` option. |
 | `adapters.<type>.enable` | bool | `false` | Add `<type>` to the adapter allowlist (and its CLI to `PATH`). |
 | `adapters.<type>.package` | null or package | see [Adapter toggles](#adapter-toggles) | CLI put on the unit `PATH`. Only on types with a CLI. |
-| `adapters.hermes_gateway.apiBaseUrl` | str | `"http://127.0.0.1:8642"` | Hermes API server URL. |
-| `adapters.hermes_gateway.apiKeyFile` | null or path | `null` | File holding the Hermes `API_SERVER_KEY`. |
 
 `environment` module defaults (`mkDefault`): `DATABASE_POOL_MAX = "10"`, `DATABASE_DEDICATED_CONNECTION_MAX = "8"`.
 
 There is no option for `master.key`, `config.json`, `workspaceDir`, the system user name, or the Hermes `config.yaml`.
 
-`TODO(decision)`: how `apiBaseUrl` and `apiKeyFile` reach the `hermes_gateway` adapter. Its `apiBaseUrl`/`apiKey` are per-agent adapterConfig stored in the DB, which the module cannot set. No ticket says whether they become unit env, `defaultEnv` in the adapters file, or are only documented.
+`hermes_gateway` has no options beyond `enable`. Its `apiBaseUrl` (e.g. `http://127.0.0.1:8642`) and `apiKey` (Hermes `API_SERVER_KEY`) are per-agent adapterConfig stored in the DB. The adapter has no env fallback, and the server ignores the adapters-file `defaultEnv`, so they are documented as per-agent settings only. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 
 ## systemd unit
 
@@ -167,13 +165,13 @@ Environment (fixed by the module unless noted):
 | `PAPERCLIP_AUTH_DISABLE_SIGN_UP` | `auth.disableSignUp` |
 | `PAPERCLIP_MIGRATION_AUTO_APPLY` | `true` |
 | `DATABASE_URL` | local: `postgres://<user>@/<name>?host=/run/postgresql`; external: exported by the wrapper from the credential |
-| `PAPERCLIP_PG_DUMP_PATH` | local: `${config.services.postgresql.package}/bin/pg_dump`. `TODO(decision)`: which `pg_dump` in external mode. |
+| `PAPERCLIP_PG_DUMP_PATH` | local: `${config.services.postgresql.package}/bin/pg_dump`. External: `lib.mkDefault "${pkgs.postgresql_<newest>}/bin/pg_dump"` (a newer pg_dump dumps older servers; override via `environment`; backup-lib falls back to its JS dumper on failure). ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22)) |
 | `PAPERCLIP_ADAPTERS_FILE` | store path of the generated adapters JSON (always set) |
 | `HERMES_HOME` | `/var/lib/paperclip/.hermes` (see [Hermes](#hermes)) |
 | `DATABASE_POOL_MAX`, `DATABASE_DEDICATED_CONNECTION_MAX` | `10`, `8` via `environment` (`mkDefault`) |
 | everything in `environment` | as given |
 
-`PATH` (`systemd.services.paperclip.path`): NixOS default service path (includes `systemd` for `systemd-notify`), the Node used by the package (the ACP shims `exec node`), and the `package` of each enabled adapter. `TODO(decision)`: whether `git` (used by workspaces) is on the unit `PATH` by default.
+`PATH` (`systemd.services.paperclip.path`): NixOS default service path (includes `systemd` for `systemd-notify`), the Node used by the package (the ACP shims `exec node`), `pkgs.git` (always; workspace services call git, as nixpkgs gitea does), and the `package` of each enabled adapter. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 
 `ExecStart`: a `writeShellScript` that exports each present credential from `$CREDENTIALS_DIRECTORY`, then `exec node <package>/lib/paperclip/node_modules/@paperclipai/server/dist/index.js`:
 
@@ -182,7 +180,6 @@ Environment (fixed by the module unless noted):
 | `database-url` | `database.urlFile` | `DATABASE_URL` |
 | `auth-secret` | `auth.secretFile` | `BETTER_AUTH_SECRET` |
 | `agent-jwt-secret` | `auth.agentJwtSecretFile` (else the generated file in `secrets/`) | `PAPERCLIP_AGENT_JWT_SECRET` |
-| `hermes-gateway-key` | `adapters.hermes_gateway.apiKeyFile` | see the `TODO(decision)` in [Module options](#module-options) |
 
 `EnvironmentFile=` each entry of `environmentFiles`.
 
@@ -244,7 +241,7 @@ The module always writes `PAPERCLIP_ADAPTERS_FILE`, a JSON array of `{"adapterTy
 Rules:
 
 - No toggle for `paperclip_runner` or copilot (unsupported on NixOS: digest-pinned glibc runner lane; copilot assets are not materialized under `--ignore-scripts`).
-- `TODO(decision)`: whether the retired `acpx_local` tombstone gets a toggle. "One toggle per built-in type except `paperclip_runner`" includes it literally; it always fails at run time.
+- No toggle for the retired `acpx_local` tombstone (it always fails with `acpx_local_retired`). ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 - The module never sets `PAPERCLIP_RUNNER_BINARY` (silent fallback to the vendored daemon) and asserts that `environment` sets neither it nor `PAPERCLIP_ADAPTERS`.
 - The module cannot change engines. Upstream ACP stays the default; `engine: "cli"` is the documented per-agent fallback, also required for claude models newer than the bundled Claude Code 2.1.257 (or set per-agent `env.CLAUDE_CODE_EXECUTABLE`). ACP counts as supported only after the skew run in the checklist passes.
 - The module does not set `CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH` on the unit (the ACP env allowlist drops them).
@@ -310,7 +307,7 @@ Admin bootstrap (never automatic):
 - `local_trusted`: no login; loopback only.
 - `authenticated` + `private`: the first browser user to sign in claims admin (`POST /api/bootstrap/claim`). Keep the instance unreachable by others until then. Then set `auth.disableSignUp = true`.
 - `authenticated` + `public`: `paperclip-cli auth bootstrap-ceo` prints an invite URL.
-- `TODO(decision)`: `paperclipai auth bootstrap-ceo` requires a `config.json` with `deploymentMode: authenticated` (Runtime contract research, section 6), but Service user decided the module writes no `config.json`. How `paperclip-cli` satisfies this is undecided.
+- `paperclip-cli` sets `PAPERCLIP_CONFIG` to a secret-free store `config.json` used **only by the CLI**: `$meta {version: 1, updatedAt, source: "configure"}`, `database.mode = "postgres"`, `logging.mode = "file"`, `server.deploymentMode = "authenticated"`, `exposure = "private"`. It exports `DATABASE_URL` and `PAPERCLIP_PUBLIC_URL` (env wins over the file) and runs via `runuser -u paperclip` (peer auth). The server still runs without a config.json. `bootstrap-ceo` writes to the DB directly. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 - Switching `local_trusted` → `authenticated`: the server logs a one-time `/board-claim/<token>?code=<code>` URL to the journal.
 
 ## Assertions and warnings
@@ -331,7 +328,7 @@ Warnings (`warnings`, evaluation continues):
 
 1. `systemd.services.paperclip.serviceConfig.ReadWritePaths` includes `/`, `/etc`, `/home`, `/root` or `/run`.
 
-Not asserted (no ticket decided it): `authenticated` ⇒ `auth.secretFile != null`. `TODO(decision)` if wanted.
+Not asserted: `authenticated` ⇒ `auth.secretFile != null`. The server uses `BETTER_AUTH_SECRET ?? PAPERCLIP_AGENT_JWT_SECRET`, and the latter is always present. Docs: losing the state dir regenerates secrets and invalidates sessions. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 
 ## Trust model and docs outline
 
@@ -407,7 +404,7 @@ Run on a real x86_64 NixOS host with the module enabled, `local_trusted`, local 
 3. **Boots with an empty adapter list.** No adapters enabled; `cat` the `PAPERCLIP_ADAPTERS_FILE` path from `systemctl show paperclip -p Environment` → `[]`; `curl -fsS http://127.0.0.1:3100/api/health` → 200.
 4. **systemd-notify readiness.** `time systemctl restart paperclip` returns only once ready; then `/api/health` → 200 immediately; `systemctl show paperclip -p Type,ActiveState,SubState` → `notify active running`; `journalctl -u paperclip -b | grep -i 'notification'` shows no rejected-PID messages.
 5. **Peer-auth socket URL.** With `DATABASE_URL=postgres://paperclip@/paperclip?host=/run/postgresql`, step 3 passes (postgres.js accepts the socket form).
-6. **Fresh DB, all migrations.** On a fresh role-owned DB (map: PG ≥ 16; module floor is 15): first start applies all migrations; `sudo -u postgres psql paperclip -c '\dx'` lists `pg_trgm` and `fuzzystrmatch`.
+6. **Fresh DB, all migrations.** On a fresh role-owned DB (PG 15, the asserted floor): first start applies all migrations; `sudo -u postgres psql paperclip -c '\dx'` lists `pg_trgm` and `fuzzystrmatch`.
 7. **`hermes chat -q` without a TTY.** `systemd-run --wait --pipe -p User=paperclip -p Environment=HOME=/var/lib/paperclip -p Environment=HERMES_HOME=/var/lib/paperclip/.hermes <hermes> chat -q 'reply ok' -m <model> --provider custom --base-url http://127.0.0.1:11434/v1 </dev/null` exits 0.
 8. **Hermes `minimal` closure size.** `nix path-info -Sh <hermes store path from the unit PATH>`; record it in the README.
 9. **hermes_local end to end on a local model.** Create a `hermes_local` agent with the [local endpoint adapterConfig](#hermes) and a ≥ 64K-context tool-capable model; assign a task needing a tool call (write a file in its workspace). Pass when:
@@ -420,6 +417,7 @@ Run on a real x86_64 NixOS host with the module enabled, `local_trusted`, local 
 12. **Codex login reaches per-agent `CODEX_HOME`.** Do the UI device login for a codex agent; `ls /var/lib/paperclip/instances/default/companies/*/agents/*/codex-home/auth.json` shows the file for that agent.
 13. **nixpkgs gemini supports `--acp`.** `<gemini> --help | grep -- --acp`; a `gemini_local` task completes on the default ACP engine.
 14. **Codex sandbox under the unit.** A codex task that runs a shell command succeeds under `NoNewPrivileges=true` and an empty capability set (no bwrap/namespace errors in the run log).
+15. **CLI bootstrap in authenticated mode.** With `deploymentMode = "authenticated"`, `sudo paperclip-cli auth bootstrap-ceo` passes config-schema validation and prints an invite URL.
 
 ## Out of scope
 
