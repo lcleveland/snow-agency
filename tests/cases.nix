@@ -39,6 +39,8 @@ in
         PAPERCLIP_MIGRATION_AUTO_APPLY = "true";
         DATABASE_POOL_MAX = "10";
         DATABASE_DEDICATED_CONNECTION_MAX = "8";
+        DATABASE_URL = "postgres://paperclip@/paperclip?host=/run/postgresql";
+        PAPERCLIP_PG_DUMP_PATH = "${c.services.postgresql.package}/bin/pg_dump";
       } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" "PAPERCLIP_ADAPTERS_FILE" ]))
       (is "no PAPERCLIP_CONFIG" (!(env c) ? PAPERCLIP_CONFIG))
       (is "git on PATH" (lib.any (p: lib.getName p == "git") (svc c).path))
@@ -119,6 +121,74 @@ in
   bindLocalhost = {
     config.services.paperclip.host = "localhost";
     check = c: [ (clean c) (eq "PAPERCLIP_BIND" "loopback" (env c).PAPERCLIP_BIND) ];
+  };
+
+  # Database, local mode (defaults)
+  dbLocal = {
+    config = { };
+    check = c: [
+      (clean c)
+      (eq "postgresql enabled" true c.services.postgresql.enable)
+      (eq "ensureDatabases" [ "paperclip" ] c.services.postgresql.ensureDatabases)
+      (eq "ensureUsers" [ { name = "paperclip"; ensureDBOwnership = true; } ]
+        (map (u: { inherit (u) name ensureDBOwnership; }) c.services.postgresql.ensureUsers))
+      (is "after postgresql.target" (lib.elem "postgresql.target" (svc c).after))
+      (is "requires postgresql.target" (lib.elem "postgresql.target" (svc c).requires))
+      (eq "no database-url credential" [ ] (sc c).LoadCredential)
+      (lacks "no DATABASE_URL in wrapper" "DATABASE_URL" (script c))
+      (is "max_connections untouched" (!(c.services.postgresql.settings ? max_connections)))
+    ];
+  };
+  dbLocalName = {
+    config.services.paperclip.database.name = "pc";
+    check = c: [
+      (eq "DATABASE_URL" "postgres://paperclip@/pc?host=/run/postgresql" (env c).DATABASE_URL)
+      (eq "ensureDatabases" [ "pc" ] c.services.postgresql.ensureDatabases)
+    ];
+  };
+  # Package is the operator's choice; the module follows it.
+  dbLocalPg16 = {
+    config = { pkgs, ... }: { services.postgresql.package = pkgs.postgresql_16; };
+    check = c: [
+      (clean c)
+      (contains "pg_dump from services.postgresql.package" "-postgresql-16." (env c).PAPERCLIP_PG_DUMP_PATH)
+    ];
+  };
+  dbExternal = {
+    config.services.paperclip.database = { createLocally = false; urlFile = "/run/secrets/db-url"; };
+    check = c: [
+      (clean c)
+      (eq "postgresql not enabled" false c.services.postgresql.enable)
+      (is "no DATABASE_URL in env" (!(env c) ? DATABASE_URL))
+      (is "not after postgresql.target" (!lib.elem "postgresql.target" (svc c).after))
+      (eq "requires" [ ] (svc c).requires)
+      (eq "LoadCredential" [ "database-url:/run/secrets/db-url" ] (sc c).LoadCredential)
+      (contains "reads credential" ''DATABASE_URL=$(< "$CREDENTIALS_DIRECTORY/database-url")'' (script c))
+      (contains "exports DATABASE_URL" "export DATABASE_URL" (script c))
+      (contains "newest pg_dump" "-postgresql-19." (env c).PAPERCLIP_PG_DUMP_PATH)
+    ];
+  };
+  dbExternalPgDumpOverride = {
+    config.services.paperclip = {
+      database = { createLocally = false; urlFile = "/run/secrets/db-url"; };
+      environment.PAPERCLIP_PG_DUMP_PATH = "/opt/pg_dump";
+    };
+    check = c: [ (clean c) (eq "override" "/opt/pg_dump" (env c).PAPERCLIP_PG_DUMP_PATH) ];
+  };
+  # Assertion 3
+  dbLocalUser = {
+    config.services.paperclip.database.user = "other";
+    check = c: [ (asserts ".*createLocally.*user.*paperclip.*" c) ];
+  };
+  # Assertion 4
+  dbExternalNeedsUrlFile = {
+    config.services.paperclip.database.createLocally = false;
+    check = c: [ (asserts ".*createLocally = false.*urlFile.*" c) ];
+  };
+  # Assertion 5 (postgresql_14 is gone from nixpkgs; fake its version)
+  dbLocalOldPg = {
+    config = { pkgs, ... }: { services.postgresql.package = pkgs.postgresql_15 // { version = "14.9"; }; };
+    check = c: [ (asserts ".*PostgreSQL >= 15.*Set services.postgresql.package.*" c) ];
   };
 
   # Assertion 1
