@@ -96,7 +96,7 @@ in
       name = lib.mkOption {
         type = lib.types.str;
         default = "paperclip";
-        description = "Local DB name.";
+        description = "Local DB name. Must equal `database.user` in local mode (nixpkgs `ensureDBOwnership`); unused in external mode.";
       };
       user = lib.mkOption {
         type = lib.types.str;
@@ -141,6 +141,10 @@ in
         message = "services.paperclip: database.createLocally requires database.user = \"paperclip\" (peer auth maps the system user to the DB role), got \"${db.user}\".";
       }
       {
+        assertion = db.createLocally -> db.name == db.user;
+        message = "services.paperclip: database.createLocally requires database.name to equal database.user (nixpkgs ensureDBOwnership only grants a database named after the role), got \"${db.name}\".";
+      }
+      {
         assertion = !db.createLocally -> db.urlFile != null;
         message = "services.paperclip: database.createLocally = false requires database.urlFile.";
       }
@@ -157,8 +161,9 @@ in
       DATABASE_POOL_MAX = "10";
       DATABASE_DEDICATED_CONNECTION_MAX = "8";
       # A newer pg_dump dumps older servers; backup-lib falls back to its JS dumper on failure.
-      # shortcut: newest major pinned by hand, bump when nixpkgs adds one.
-      PAPERCLIP_PG_DUMP_PATH = if db.createLocally then "${pg.package}/bin/pg_dump" else "${pkgs.postgresql_19}/bin/pg_dump";
+      # External: newest major if the consumer's nixpkgs has it (pg_dump refuses newer servers), else the default.
+      # shortcut: newest major named by hand, bump to _20 when nixpkgs adds it.
+      PAPERCLIP_PG_DUMP_PATH = if db.createLocally then "${pg.package}/bin/pg_dump" else "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump";
     };
 
     services.postgresql = lib.mkIf db.createLocally {

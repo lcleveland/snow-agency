@@ -138,12 +138,10 @@ in
       (is "max_connections untouched" (!(c.services.postgresql.settings ? max_connections)))
     ];
   };
+  # nixpkgs ensureDBOwnership only works when the DB is named after the role.
   dbLocalName = {
     config.services.paperclip.database.name = "pc";
-    check = c: [
-      (eq "DATABASE_URL" "postgres://paperclip@/pc?host=/run/postgresql" (env c).DATABASE_URL)
-      (eq "ensureDatabases" [ "pc" ] c.services.postgresql.ensureDatabases)
-    ];
+    check = c: [ (asserts ".*database.name to equal database.user.*" c) ];
   };
   # Package is the operator's choice; the module follows it.
   dbLocalPg16 = {
