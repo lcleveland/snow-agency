@@ -1,3 +1,5 @@
+# Applied by flake.nix (lib.modules.importApply) with the flake's hermes-agent input.
+{ hermes-agent }:
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.paperclip;
@@ -93,7 +95,7 @@ let
     opencode_local = adapterPkg pkgs.opencode "pkgs.opencode";
     pi_local = adapterPkg pkgs.pi-coding-agent "pkgs.pi-coding-agent";
     cursor = adapterPkg cursorAgent "pkgs.cursor-cli wrapped to expose bin/agent";
-    hermes_local = adapterPkg null "null"; # placeholder: the Hermes ticket sets the hermes-agent default
+    hermes_local = adapterPkg hermes-agent.packages.x86_64-linux.minimal "inputs.hermes-agent.packages.x86_64-linux.minimal";
     cursor_cloud = null;
     hermes_gateway = null;
     openclaw_gateway = null;
@@ -276,6 +278,7 @@ in
       environment = {
         HOME = stateDir;
         PAPERCLIP_HOME = stateDir;
+        HERMES_HOME = "${stateDir}/.hermes"; # must be $HOME/.hermes: detect-model.js reads homedir()/.hermes/config.yaml
         PAPERCLIP_INSTANCE_ID = "default";
         PAPERCLIP_DEPLOYMENT_MODE = cfg.deploymentMode;
         PAPERCLIP_DEPLOYMENT_EXPOSURE = cfg.exposure;
