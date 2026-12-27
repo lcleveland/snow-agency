@@ -13,18 +13,50 @@ let
 
   # LoadCredential name -> { file (option value, null = absent); var (exported as) }.
   credentials = {
+    auth-secret = { file = cfg.auth.secretFile; var = "BETTER_AUTH_SECRET"; };
     agent-jwt-secret = { file = cfg.auth.agentJwtSecretFile; var = "PAPERCLIP_AGENT_JWT_SECRET"; };
   };
   presentCredentials = lib.filterAttrs (_: c: c.file != null) credentials;
+  # src: credential name -> shell word for the file to read.
+  exportCredentials = src: lib.concatStrings (lib.mapAttrsToList (name: c: ''
+    ${c.var}=$(< ${src name c})
+    export ${c.var}
+  '') presentCredentials);
+  generatedJwtSecret = "${secretsDir}/agent-jwt-secret";
+
+  # Secret-free config.json for the CLI only (bootstrap-ceo refuses to run without one); env wins over it.
+  cliConfig = pkgs.writeText "paperclip-cli-config.json" (builtins.toJSON {
+    "$meta" = { version = 1; updatedAt = "1970-01-01T00:00:00.000Z"; source = "configure"; };
+    database.mode = "postgres";
+    logging.mode = "file";
+    server = { deploymentMode = "authenticated"; exposure = "private"; };
+  });
+
+  cli = pkgs.writeShellScriptBin "paperclip-cli" ''
+    set -eu
+    if [ "$(id -u)" -ne 0 ]; then echo "paperclip-cli: must be run as root" >&2; exit 1; fi
+    set -a
+    ${lib.toShellVars config.systemd.services.paperclip.environment}
+    # shortcut: sourced as shell, which covers plain KEY=value systemd EnvironmentFile lines only.
+    ${lib.concatMapStrings (f: ". ${lib.escapeShellArg f}\n") cfg.environmentFiles}
+    set +a
+    ${exportCredentials (_: c: lib.escapeShellArg c.file)}
+    ${lib.optionalString (cfg.auth.agentJwtSecretFile == null) ''
+      if [ -s ${generatedJwtSecret} ]; then
+        PAPERCLIP_AGENT_JWT_SECRET=$(< ${generatedJwtSecret})
+        export PAPERCLIP_AGENT_JWT_SECRET
+      fi
+    ''}
+    export PAPERCLIP_CONFIG=${cliConfig}
+    # -m keeps the env built above; runuser keeps peer auth working for the local DB.
+    exec ${pkgs.util-linux}/bin/runuser -m -u paperclip -- ${cfg.package}/bin/paperclipai "$@"
+  '';
 
   start = pkgs.writeShellScript "paperclip-start" ''
     set -eu
-    ${lib.concatStrings (lib.mapAttrsToList (name: c: ''
-      ${c.var}=$(< "$CREDENTIALS_DIRECTORY/${name}")
-      export ${c.var}
-    '') presentCredentials)}
+    ${exportCredentials (name: _: ''"$CREDENTIALS_DIRECTORY/${name}"'')}
     ${lib.optionalString (cfg.auth.agentJwtSecretFile == null) ''
-      f=${secretsDir}/agent-jwt-secret
+      f=${generatedJwtSecret}
       if [ ! -s "$f" ]; then
         mkdir -p ${secretsDir}
         (umask 077; head -c 48 /dev/urandom | base64 -w0 > "$f.tmp" && mv "$f.tmp" "$f")
@@ -75,6 +107,16 @@ in
       default = null;
       description = "`PAPERCLIP_PUBLIC_URL`. Required when `exposure = \"public\"`.";
     };
+    auth.secretFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = "Absolute path (a string, not a Nix path literal) of a file holding `BETTER_AUTH_SECRET`, loaded with LoadCredential.";
+    };
+    auth.disableSignUp = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "`PAPERCLIP_AUTH_DISABLE_SIGN_UP`. Set after the first admin exists.";
+    };
     auth.agentJwtSecretFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -121,6 +163,8 @@ in
       DATABASE_DEDICATED_CONNECTION_MAX = "8";
     };
 
+    environment.systemPackages = [ cli ];
+
     users.users.paperclip = {
       isSystemUser = true;
       group = "paperclip";
@@ -145,6 +189,7 @@ in
         PAPERCLIP_BIND = bindMode;
         PORT = toString cfg.port;
         PAPERCLIP_MIGRATION_AUTO_APPLY = "true";
+        PAPERCLIP_AUTH_DISABLE_SIGN_UP = lib.boolToString cfg.auth.disableSignUp;
       } // lib.optionalAttrs (cfg.publicUrl != null) {
         PAPERCLIP_PUBLIC_URL = cfg.publicUrl;
       } // cfg.environment;

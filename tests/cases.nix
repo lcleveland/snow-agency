@@ -8,6 +8,10 @@ let
   script = c: builtins.readFile (sc c).ExecStart; # builds the tiny wrapper (IFD)
   contains = msg: needle: hay: is "${msg}: '${needle}' not found" (lib.hasInfix needle hay);
   lacks = msg: needle: hay: is "${msg}: '${needle}' should be absent" (!lib.hasInfix needle hay);
+  cliPkg = c: lib.findFirst (p: lib.getName p == "paperclip-cli") null c.environment.systemPackages;
+  cli = c: builtins.readFile "${cliPkg c}/bin/paperclip-cli";
+  cliConfig = c: builtins.fromJSON (builtins.readFile
+    (builtins.head (builtins.match ".*PAPERCLIP_CONFIG=([^ ;'\n]+).*" (cli c))));
 in
 {
   defaults = {
@@ -36,6 +40,7 @@ in
         PAPERCLIP_BIND = "loopback";
         PORT = "3100";
         PAPERCLIP_MIGRATION_AUTO_APPLY = "true";
+        PAPERCLIP_AUTH_DISABLE_SIGN_UP = "false";
         DATABASE_POOL_MAX = "10";
         DATABASE_DEDICATED_CONNECTION_MAX = "8";
       } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" ]))
@@ -77,6 +82,42 @@ in
       (contains "secret written under umask 077" "umask 077" (script c))
       (contains "exports jwt secret" "export PAPERCLIP_AGENT_JWT_SECRET" (script c))
       (lacks "no credential read" "CREDENTIALS_DIRECTORY" (script c))
+      (lacks "bootstrap never automatic" "bootstrap" (script c))
+      # paperclip-cli
+      (is "paperclip-cli installed" (cliPkg c != null))
+      (contains "cli refuses non-root" "id -u" (cli c))
+      (contains "cli runs as paperclip" "runuser -m -u paperclip" (cli c))
+      (contains "cli runs paperclipai" "/bin/paperclipai" (cli c))
+      (contains "cli has unit env" "PAPERCLIP_INSTANCE_ID=default" (cli c))
+      (contains "cli sources environmentFiles" "/run/secrets/paperclip.env" (cli c))
+      (contains "cli reads generated jwt secret" "/var/lib/paperclip/instances/default/secrets/agent-jwt-secret" (cli c))
+      (lacks "cli never generates secrets" "/dev/urandom" (cli c))
+      (eq "cli config.json" {
+        "$meta" = { version = 1; updatedAt = "1970-01-01T00:00:00.000Z"; source = "configure"; };
+        database.mode = "postgres";
+        logging.mode = "file";
+        server = { deploymentMode = "authenticated"; exposure = "private"; };
+      } (cliConfig c))
+    ];
+  };
+
+  authenticated = {
+    config.services.paperclip = {
+      deploymentMode = "authenticated";
+      auth = { secretFile = "/run/secrets/auth"; disableSignUp = true; };
+      publicUrl = "https://pc.example";
+      environment.DATABASE_URL = "postgres://u@/db?host=/run/postgresql";
+    };
+    check = c: [
+      (clean c)
+      (eq "LoadCredential" [ "auth-secret:/run/secrets/auth" ] (sc c).LoadCredential)
+      (contains "reads auth credential" ''$CREDENTIALS_DIRECTORY/auth-secret'' (script c))
+      (contains "exports auth secret" "export BETTER_AUTH_SECRET" (script c))
+      (eq "PAPERCLIP_AUTH_DISABLE_SIGN_UP" "true" (env c).PAPERCLIP_AUTH_DISABLE_SIGN_UP)
+      (contains "cli reads auth secret file" "/run/secrets/auth" (cli c))
+      (contains "cli exports auth secret" "export BETTER_AUTH_SECRET" (cli c))
+      (contains "cli exports unit DATABASE_URL" "DATABASE_URL='postgres://u@/db?host=/run/postgresql'" (cli c))
+      (contains "cli exports public url" "PAPERCLIP_PUBLIC_URL=https://pc.example" (cli c))
     ];
   };
 
