@@ -116,8 +116,8 @@ All under `services.paperclip`. File options take absolute path strings outside 
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `enable` | bool | `false` | Run the service. |
-| `package` | package | `pkgs.callPackage ./nix/package.nix {}` | Paperclip package, built with the consumer's pkgs. |
-| `host` | str | `"127.0.0.1"` | Listen address. `HOST`; `PAPERCLIP_BIND` is derived from it. |
+| `package` | package | `pkgs.callPackage ./nix/package.nix {}` | Paperclip package, built with the consumer's pkgs. Must expose `passthru.deps` and `passthru.nodejs`. |
+| `host` | str | `"127.0.0.1"` | Listen address. `HOST`; `PAPERCLIP_BIND` is derived from it (`loopback`, `lan` for `0.0.0.0`/`::`, else `custom`). Upstream binds IPv4 only: `::1` binds 127.0.0.1, `::` binds 0.0.0.0. ([#15](https://github.com/lcleveland/snow-agency/issues/15)) |
 | `port` | port | `3100` | `PORT`. |
 | `deploymentMode` | enum `local_trusted`, `authenticated` | `"local_trusted"` | `PAPERCLIP_DEPLOYMENT_MODE`. |
 | `exposure` | enum `private`, `public` | `"private"` | `PAPERCLIP_DEPLOYMENT_EXPOSURE`. |
@@ -128,7 +128,7 @@ All under `services.paperclip`. File options take absolute path strings outside 
 | `environmentFiles` | list of path | `[]` | systemd `EnvironmentFile=`s. Provider keys go here. |
 | `environment` | attrs of str | module defaults via `mkDefault` | Generic env passthrough, e.g. `PAPERCLIP_DB_BACKUP_ENABLED = "false"`, `HERMES_WRITE_SAFE_ROOT`. |
 | `database.createLocally` | bool | `true` | Provision a local PostgreSQL DB with peer auth. |
-| `database.name` | str | `"paperclip"` | Local DB name. |
+| `database.name` | str | `"paperclip"` | Local DB name. Must equal `database.user` in local mode (asserted; nixpkgs `ensureDBOwnership` only grants a database named after the role). Unused in external mode. ([#16](https://github.com/lcleveland/snow-agency/issues/16)) |
 | `database.user` | str | `"paperclip"` | Local DB role. Must equal the system user. |
 | `database.urlFile` | null or path | `null` | External mode: file holding `DATABASE_URL` (LoadCredential). No plain `url` option. |
 | `adapters.<type>.enable` | bool | `false` | Add `<type>` to the adapter allowlist (and its CLI to `PATH`). |
@@ -165,7 +165,7 @@ Environment (fixed by the module unless noted):
 | `PAPERCLIP_AUTH_DISABLE_SIGN_UP` | `auth.disableSignUp` |
 | `PAPERCLIP_MIGRATION_AUTO_APPLY` | `true` |
 | `DATABASE_URL` | local: `postgres://<user>@/<name>?host=/run/postgresql`; external: exported by the wrapper from the credential |
-| `PAPERCLIP_PG_DUMP_PATH` | local: `${config.services.postgresql.package}/bin/pg_dump`. External: `lib.mkDefault "${pkgs.postgresql_<newest>}/bin/pg_dump"` (a newer pg_dump dumps older servers; override via `environment`; backup-lib falls back to its JS dumper on failure). ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22)) |
+| `PAPERCLIP_PG_DUMP_PATH` | local: `${config.services.postgresql.package}/bin/pg_dump`. External: `lib.mkDefault "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump"` (newest major when the consumer's nixpkgs has it, else the default; [#16](https://github.com/lcleveland/snow-agency/issues/16)) (a newer pg_dump dumps older servers; override via `environment`; backup-lib falls back to its JS dumper on failure). ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22)) |
 | `PAPERCLIP_ADAPTERS_FILE` | store path of the generated adapters JSON (always set) |
 | `HERMES_HOME` | `/var/lib/paperclip/.hermes` (see [Hermes](#hermes)) |
 | `DATABASE_POOL_MAX`, `DATABASE_DEDICATED_CONNECTION_MAX` | `10`, `8` via `environment` (`mkDefault`) |
@@ -173,7 +173,7 @@ Environment (fixed by the module unless noted):
 
 `PATH` (`systemd.services.paperclip.path`): NixOS default service path (includes `systemd` for `systemd-notify`), the Node used by the package (the ACP shims `exec node`), `pkgs.git` (always; workspace services call git, as nixpkgs gitea does), and the `package` of each enabled adapter. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 
-`ExecStart`: a `writeShellScript` that exports each present credential from `$CREDENTIALS_DIRECTORY`, then `exec node <package>/lib/paperclip/node_modules/@paperclipai/server/dist/index.js`:
+`ExecStart`: a `writeShellScript` that exports each present credential from `$CREDENTIALS_DIRECTORY`, then `exec node <package.deps>/node_modules/@paperclipai/server/dist/index.js` (the FOD path, as `bin/paperclip-server` uses; through the `lib/paperclip/node_modules` symlink the server's main-module guard fails and it exits 0 without starting) ([#15](https://github.com/lcleveland/snow-agency/issues/15)):
 
 | Credential (`LoadCredential=`) | Source option | Exported as |
 |---|---|---|
@@ -318,7 +318,7 @@ Assertions (evaluation fails):
 
 1. `deploymentMode == "local_trusted"` ⇒ `host` is a loopback address.
 2. `exposure == "public"` ⇒ `publicUrl != null`.
-3. `database.createLocally` ⇒ `database.user == "paperclip"` (system user equals DB user, for peer auth).
+3. `database.createLocally` ⇒ `database.user == "paperclip"` (system user equals DB user, for peer auth), and `database.name == database.user` (nixpkgs `ensureDBOwnership`).
 4. `!database.createLocally` ⇒ `database.urlFile != null`.
 5. `database.createLocally` ⇒ `services.postgresql.package` version ≥ 15. Message advises setting the package; the module never sets it.
 6. For every enabled adapter that has a `package` option: `package != null` (covers `grok_local` and `kimi_local`).

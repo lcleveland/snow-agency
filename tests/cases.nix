@@ -7,6 +7,7 @@ let
   env = c: (svc c).environment;
   script = c: builtins.readFile (sc c).ExecStart; # builds the tiny wrapper (IFD)
   contains = msg: needle: hay: is "${msg}: '${needle}' not found" (lib.hasInfix needle hay);
+  adaptersJson = c: builtins.readFile (env c).PAPERCLIP_ADAPTERS_FILE;
   lacks = msg: needle: hay: is "${msg}: '${needle}' should be absent" (!lib.hasInfix needle hay);
   cliPkg = c: lib.findFirst (p: lib.getName p == "paperclip-cli") null c.environment.systemPackages;
   cli = c: builtins.readFile "${cliPkg c}/bin/paperclip-cli";
@@ -43,7 +44,9 @@ in
         PAPERCLIP_AUTH_DISABLE_SIGN_UP = "false";
         DATABASE_POOL_MAX = "10";
         DATABASE_DEDICATED_CONNECTION_MAX = "8";
-      } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" ]))
+        DATABASE_URL = "postgres://paperclip@/paperclip?host=/run/postgresql";
+        PAPERCLIP_PG_DUMP_PATH = "${c.services.postgresql.package}/bin/pg_dump";
+      } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" "PAPERCLIP_ADAPTERS_FILE" ]))
       (is "no PAPERCLIP_CONFIG" (!(env c) ? PAPERCLIP_CONFIG))
       (is "git on PATH" (lib.any (p: lib.getName p == "git") (svc c).path))
       (is "node on PATH" (lib.any (p: lib.getName p == "nodejs") (svc c).path))
@@ -106,7 +109,6 @@ in
       deploymentMode = "authenticated";
       auth = { secretFile = "/run/secrets/auth"; disableSignUp = true; };
       publicUrl = "https://pc.example";
-      environment.DATABASE_URL = "postgres://u@/db?host=/run/postgresql";
     };
     check = c: [
       (clean c)
@@ -116,7 +118,6 @@ in
       (eq "PAPERCLIP_AUTH_DISABLE_SIGN_UP" "true" (env c).PAPERCLIP_AUTH_DISABLE_SIGN_UP)
       (contains "cli reads auth secret file" "/run/secrets/auth" (cli c))
       (contains "cli exports auth secret" "export BETTER_AUTH_SECRET" (cli c))
-      (contains "cli exports unit DATABASE_URL" "DATABASE_URL='postgres://u@/db?host=/run/postgresql'" (cli c))
       (contains "cli exports public url" "PAPERCLIP_PUBLIC_URL=https://pc.example" (cli c))
     ];
   };
@@ -161,6 +162,74 @@ in
     check = c: [ (clean c) (eq "PAPERCLIP_BIND" "loopback" (env c).PAPERCLIP_BIND) ];
   };
 
+  # Database, local mode (defaults)
+  dbLocal = {
+    config = { };
+    check = c: [
+      (clean c)
+      (eq "postgresql enabled" true c.services.postgresql.enable)
+      (eq "ensureDatabases" [ "paperclip" ] c.services.postgresql.ensureDatabases)
+      (eq "ensureUsers" [ { name = "paperclip"; ensureDBOwnership = true; } ]
+        (map (u: { inherit (u) name ensureDBOwnership; }) c.services.postgresql.ensureUsers))
+      (is "after postgresql.target" (lib.elem "postgresql.target" (svc c).after))
+      (is "requires postgresql.target" (lib.elem "postgresql.target" (svc c).requires))
+      (eq "no database-url credential" [ ] (sc c).LoadCredential)
+      (lacks "no DATABASE_URL in wrapper" "DATABASE_URL" (script c))
+      (is "max_connections untouched" (!(c.services.postgresql.settings ? max_connections)))
+      (contains "cli exports unit DATABASE_URL" "DATABASE_URL='postgres://paperclip@/paperclip?host=/run/postgresql'" (cli c))
+    ];
+  };
+  # nixpkgs ensureDBOwnership only works when the DB is named after the role.
+  dbLocalName = {
+    config.services.paperclip.database.name = "pc";
+    check = c: [ (asserts ".*database.name to equal database.user.*" c) ];
+  };
+  # Package is the operator's choice; the module follows it.
+  dbLocalPg16 = {
+    config = { pkgs, ... }: { services.postgresql.package = pkgs.postgresql_16; };
+    check = c: [
+      (clean c)
+      (contains "pg_dump from services.postgresql.package" "-postgresql-16." (env c).PAPERCLIP_PG_DUMP_PATH)
+    ];
+  };
+  dbExternal = {
+    config.services.paperclip.database = { createLocally = false; urlFile = "/run/secrets/db-url"; };
+    check = c: [
+      (clean c)
+      (eq "postgresql not enabled" false c.services.postgresql.enable)
+      (is "no DATABASE_URL in env" (!(env c) ? DATABASE_URL))
+      (is "not after postgresql.target" (!lib.elem "postgresql.target" (svc c).after))
+      (eq "requires" [ ] (svc c).requires)
+      (eq "LoadCredential" [ "database-url:/run/secrets/db-url" ] (sc c).LoadCredential)
+      (contains "reads credential" ''DATABASE_URL=$(< "$CREDENTIALS_DIRECTORY/database-url")'' (script c))
+      (contains "exports DATABASE_URL" "export DATABASE_URL" (script c))
+      (contains "newest pg_dump" "-postgresql-19." (env c).PAPERCLIP_PG_DUMP_PATH)
+      (contains "cli reads database-url file" "DATABASE_URL=$(< /run/secrets/db-url)" (cli c))
+    ];
+  };
+  dbExternalPgDumpOverride = {
+    config.services.paperclip = {
+      database = { createLocally = false; urlFile = "/run/secrets/db-url"; };
+      environment.PAPERCLIP_PG_DUMP_PATH = "/opt/pg_dump";
+    };
+    check = c: [ (clean c) (eq "override" "/opt/pg_dump" (env c).PAPERCLIP_PG_DUMP_PATH) ];
+  };
+  # Assertion 3
+  dbLocalUser = {
+    config.services.paperclip.database.user = "other";
+    check = c: [ (asserts ".*createLocally.*user.*paperclip.*" c) ];
+  };
+  # Assertion 4
+  dbExternalNeedsUrlFile = {
+    config.services.paperclip.database.createLocally = false;
+    check = c: [ (asserts ".*createLocally = false.*urlFile.*" c) ];
+  };
+  # Assertion 5 (postgresql_14 is gone from nixpkgs; fake its version)
+  dbLocalOldPg = {
+    config = { pkgs, ... }: { services.postgresql.package = pkgs.postgresql_15 // { version = "14.9"; }; };
+    check = c: [ (asserts ".*PostgreSQL >= 15.*Set services.postgresql.package.*" c) ];
+  };
+
   # Assertion 1
   localTrustedNonLoopback = {
     config.services.paperclip.host = "0.0.0.0";
@@ -188,5 +257,52 @@ in
   rwPathsOk = {
     config.systemd.services.paperclip.serviceConfig.ReadWritePaths = "/srv/repos /var/lib/other";
     check = c: [ (eq "warnings" [ ] c.warnings) ];
+  };
+
+  # Adapter toggles
+  adaptersNone = {
+    config = { };
+    check = c: [
+      (eq "adapters file" "[]" (adaptersJson c))
+      (is "no adapter CLI on PATH" (lib.all (p: !lib.elem (lib.getName p) [ "claude-code" "codex" "gemini-cli" ]) (svc c).path))
+      (eq "no engine overrides" [ ] (lib.filter (k: (env c) ? ${k}) [ "CLAUDE_CODE_EXECUTABLE" "CODEX_PATH" "PAPERCLIP_RUNNER_BINARY" ]))
+      (eq "no unsupported toggles" [ ] (lib.filter (k: c.services.paperclip.adapters ? ${k}) [ "paperclip_runner" "copilot" "copilot_local" "acpx_local" ]))
+      (eq "no package on no-CLI types" [ ] (lib.filter (k: c.services.paperclip.adapters.${k} ? package)
+        [ "cursor_cloud" "hermes_gateway" "openclaw_gateway" "process" "http" ]))
+      (eq "package defaults" {
+        codex_local = "codex"; gemini_local = "gemini-cli";
+        opencode_local = "opencode"; pi_local = "pi-coding-agent";
+      } (lib.mapAttrs (_: a: lib.getName a.package) (lib.getAttrs
+        [ "codex_local" "gemini_local" "opencode_local" "pi_local" ] c.services.paperclip.adapters)))
+      (eq "null defaults" [ null null ] (map (k: c.services.paperclip.adapters.${k}.package) [ "kimi_local" "grok_local" ]))
+    ];
+  };
+  adaptersSome = {
+    config = {
+      nixpkgs.config = lib.mkForce { allowUnfreePredicate = p: lib.elem (lib.getName p) [ "paperclip" "claude-code" "cursor-cli" ]; };
+      services.paperclip.adapters = {
+        claude_local.enable = true; codex_local.enable = true; gemini_local.enable = true;
+        cursor.enable = true; process.enable = true; hermes_gateway.enable = true;
+      };
+    };
+    check = c: [
+      (clean c)
+      (eq "adapters file" (map (t: { adapterType = t; enabled = true; })
+        [ "claude_local" "codex_local" "cursor" "gemini_local" "hermes_gateway" "process" ])
+        (lib.sort (a: b: a.adapterType < b.adapterType) (builtins.fromJSON (adaptersJson c))))
+      (is "CLIs on PATH" (lib.all (n: lib.any (p: lib.getName p == n) (svc c).path) [ "claude-code" "codex" "gemini-cli" ]))
+      (is "node still on PATH" (lib.any (p: lib.getName p == "nodejs") (svc c).path))
+      (is "cursor exposes bin/agent" (lib.any (p: builtins.pathExists "${p}/bin/agent") (svc c).path))
+      (eq "no engine overrides" [ ] (lib.filter (k: (env c) ? ${k}) [ "CLAUDE_CODE_EXECUTABLE" "CODEX_PATH" "PAPERCLIP_RUNNER_BINARY" ]))
+    ];
+  };
+  # Assertion 6
+  adapterNullPackage = {
+    config.services.paperclip.adapters = { grok_local.enable = true; kimi_local.enable = true; hermes_local.enable = true; };
+    check = c: [ (asserts ".*grok_local.*" c) (asserts ".*kimi_local.*" c) (asserts ".*hermes_local.*" c) ];
+  };
+  adapterOperatorPackage = {
+    config = { pkgs, ... }: { services.paperclip.adapters.kimi_local = { enable = true; package = pkgs.hello; }; };
+    check = c: [ (clean c) (is "operator package on PATH" (lib.any (p: lib.getName p == "hello") (svc c).path)) ];
   };
 }

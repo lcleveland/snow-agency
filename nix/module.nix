@@ -1,6 +1,8 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.paperclip;
+  db = cfg.database;
+  pg = config.services.postgresql;
   stateDir = "/var/lib/paperclip";
   secretsDir = "${stateDir}/instances/default/secrets";
 
@@ -14,6 +16,7 @@ let
   # LoadCredential name -> { file (option value, null = absent); var (exported as) }.
   credentials = {
     auth-secret = { file = cfg.auth.secretFile; var = "BETTER_AUTH_SECRET"; };
+    database-url = { file = if db.createLocally then null else db.urlFile; var = "DATABASE_URL"; };
     agent-jwt-secret = { file = cfg.auth.agentJwtSecretFile; var = "PAPERCLIP_AGENT_JWT_SECRET"; };
   };
   presentCredentials = lib.filterAttrs (_: c: c.file != null) credentials;
@@ -68,6 +71,40 @@ let
     exec node ${cfg.package.deps}/node_modules/@paperclipai/server/dist/index.js
   '';
 
+  # Adapter toggles: type -> `package` option (null = the type has no CLI, so no option).
+  adapterPkg = default: text: lib.mkOption {
+    type = lib.types.nullOr lib.types.package;
+    inherit default;
+    defaultText = lib.literalExpression text;
+    description = "CLI put on the unit `PATH`.";
+  };
+  # nixpkgs ships `cursor-agent`; the adapter's default command is `agent`.
+  cursorAgent = pkgs.symlinkJoin {
+    name = "cursor-agent";
+    paths = [ pkgs.cursor-cli ];
+    postBuild = "ln -s cursor-agent $out/bin/agent";
+  };
+  adapterTypes = {
+    claude_local = adapterPkg pkgs.claude-code "pkgs.claude-code";
+    codex_local = adapterPkg pkgs.codex "pkgs.codex";
+    gemini_local = adapterPkg pkgs.gemini-cli "pkgs.gemini-cli";
+    kimi_local = adapterPkg null "null";
+    grok_local = adapterPkg null "null";
+    opencode_local = adapterPkg pkgs.opencode "pkgs.opencode";
+    pi_local = adapterPkg pkgs.pi-coding-agent "pkgs.pi-coding-agent";
+    cursor = adapterPkg cursorAgent "pkgs.cursor-cli wrapped to expose bin/agent";
+    hermes_local = adapterPkg null "null"; # placeholder: the Hermes ticket sets the hermes-agent default
+    cursor_cloud = null;
+    hermes_gateway = null;
+    openclaw_gateway = null;
+    process = null;
+    http = null;
+  };
+  enabledAdapters = lib.filterAttrs (_: a: a.enable) cfg.adapters;
+  nullPackageAdapters = lib.attrNames (lib.filterAttrs (_: a: a ? package && a.package == null) enabledAdapters);
+  adaptersFile = pkgs.writeText "paperclip-adapters.json"
+    (builtins.toJSON (lib.mapAttrsToList (type: _: { adapterType = type; enabled = true; }) enabledAdapters));
+
   # Warning 1: ReadWritePaths on sensitive roots.
   rwPaths = map (p: lib.removePrefix "-" p)
     (lib.concatMap (lib.splitString " ") (lib.toList (config.systemd.services.paperclip.serviceConfig.ReadWritePaths or [ ])));
@@ -80,12 +117,12 @@ in
       type = lib.types.package;
       default = pkgs.callPackage ./package.nix { };
       defaultText = lib.literalExpression "pkgs.callPackage ./package.nix { }";
-      description = "The Paperclip package (built with the consumer's nixpkgs).";
+      description = "The Paperclip package (built with the consumer's nixpkgs). An override must expose `passthru.deps` (the node_modules FOD) and `passthru.nodejs`.";
     };
     host = lib.mkOption {
       type = lib.types.str;
       default = "127.0.0.1";
-      description = "Listen address (`HOST`). `PAPERCLIP_BIND` is derived from it.";
+      description = "Listen address (`HOST`). `PAPERCLIP_BIND` is derived from it. Upstream binds IPv4 only: any loopback host (incl. `::1`) binds 127.0.0.1 and `::` binds 0.0.0.0; other addresses or hostnames are passed to listen as-is.";
     };
     port = lib.mkOption {
       type = lib.types.port;
@@ -126,11 +163,36 @@ in
         `${secretsDir}/` (mode 0600) and reused.
       '';
     };
+    database = {
+      createLocally = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Provision a local PostgreSQL DB with peer auth.";
+      };
+      name = lib.mkOption {
+        type = lib.types.str;
+        default = "paperclip";
+        description = "Local DB name. Must equal `database.user` in local mode (nixpkgs `ensureDBOwnership`); unused in external mode.";
+      };
+      user = lib.mkOption {
+        type = lib.types.str;
+        default = "paperclip";
+        description = "Local DB role. Must equal the system user.";
+      };
+      urlFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = "External mode: absolute path of a file holding `DATABASE_URL`, loaded with LoadCredential.";
+      };
+    };
     environmentFiles = lib.mkOption {
       type = lib.types.listOf lib.types.path;
       default = [ ];
       description = "systemd `EnvironmentFile=`s, e.g. for provider keys or `DATABASE_URL`.";
     };
+    adapters = lib.mapAttrs (type: package:
+      { enable = lib.mkEnableOption "the `${type}` adapter (adds it to the allowlist and its CLI to `PATH`)"; }
+      // lib.optionalAttrs (package != null) { inherit package; }) adapterTypes;
     environment = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
@@ -153,6 +215,26 @@ in
         assertion = !(cfg.environment ? PAPERCLIP_ADAPTERS || cfg.environment ? PAPERCLIP_RUNNER_BINARY);
         message = "services.paperclip.environment must not set PAPERCLIP_ADAPTERS or PAPERCLIP_RUNNER_BINARY (use the adapter toggles).";
       }
+      {
+        assertion = nullPackageAdapters == [ ];
+        message = "services.paperclip.adapters: enabled adapters need a package: ${lib.concatMapStringsSep ", " (t: "adapters.${t}.package") nullPackageAdapters}.";
+      }
+      {
+        assertion = db.createLocally -> db.user == "paperclip";
+        message = "services.paperclip: database.createLocally requires database.user = \"paperclip\" (peer auth maps the system user to the DB role), got \"${db.user}\".";
+      }
+      {
+        assertion = db.createLocally -> db.name == db.user;
+        message = "services.paperclip: database.createLocally requires database.name to equal database.user (nixpkgs ensureDBOwnership only grants a database named after the role), got \"${db.name}\".";
+      }
+      {
+        assertion = !db.createLocally -> db.urlFile != null;
+        message = "services.paperclip: database.createLocally = false requires database.urlFile.";
+      }
+      {
+        assertion = db.createLocally -> lib.versionAtLeast pg.package.version "15";
+        message = "services.paperclip: the local database needs PostgreSQL >= 15 (migrations use NULLS NOT DISTINCT), but services.postgresql.package is ${pg.package.version}. Set services.postgresql.package (and migrate the cluster); this module never sets it.";
+      }
     ];
 
     warnings = lib.optional (badRwPaths != [ ])
@@ -161,6 +243,16 @@ in
     services.paperclip.environment = lib.mapAttrs (_: lib.mkDefault) {
       DATABASE_POOL_MAX = "10";
       DATABASE_DEDICATED_CONNECTION_MAX = "8";
+      # A newer pg_dump dumps older servers; backup-lib falls back to its JS dumper on failure.
+      # External: newest major if the consumer's nixpkgs has it (pg_dump refuses newer servers), else the default.
+      # shortcut: newest major named by hand, bump to _20 when nixpkgs adds it.
+      PAPERCLIP_PG_DUMP_PATH = if db.createLocally then "${pg.package}/bin/pg_dump" else "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump";
+    };
+
+    services.postgresql = lib.mkIf db.createLocally {
+      enable = true;
+      ensureDatabases = [ db.name ];
+      ensureUsers = [{ name = db.user; ensureDBOwnership = true; }];
     };
 
     environment.systemPackages = [ cli ];
@@ -175,9 +267,11 @@ in
     systemd.services.paperclip = {
       description = "Paperclip";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" ];
+      after = [ "network-online.target" ] ++ lib.optional db.createLocally "postgresql.target";
       wants = [ "network-online.target" ];
-      path = [ cfg.package.nodejs pkgs.git ];
+      requires = lib.optional db.createLocally "postgresql.target";
+      path = [ cfg.package.nodejs pkgs.git ]
+        ++ lib.filter (p: p != null) (lib.mapAttrsToList (_: a: a.package or null) enabledAdapters);
 
       environment = {
         HOME = stateDir;
@@ -190,6 +284,9 @@ in
         PORT = toString cfg.port;
         PAPERCLIP_MIGRATION_AUTO_APPLY = "true";
         PAPERCLIP_AUTH_DISABLE_SIGN_UP = lib.boolToString cfg.auth.disableSignUp;
+        PAPERCLIP_ADAPTERS_FILE = "${adaptersFile}";
+      } // lib.optionalAttrs db.createLocally {
+        DATABASE_URL = "postgres://${db.user}@/${db.name}?host=/run/postgresql";
       } // lib.optionalAttrs (cfg.publicUrl != null) {
         PAPERCLIP_PUBLIC_URL = cfg.publicUrl;
       } // cfg.environment;
