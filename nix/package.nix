@@ -70,7 +70,7 @@ stdenvNoCC.mkDerivation {
     makeWrapper ${nodejs_24}/bin/node $out/bin/paperclipai \
       --add-flags ${deps}/node_modules/paperclipai/dist/index.js
   '';
-  passthru = { inherit deps; };
+  passthru = { inherit deps; nodejs = nodejs_24; }; # the module puts this node on the unit PATH
   meta = {
     description = "Paperclip AI agent orchestration server";
     homepage = "https://github.com/paperclipai/paperclip";
