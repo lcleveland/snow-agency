@@ -1,0 +1,2 @@
+{ "name": "paperclip-nix", "version": "2026.1221.0", "private": true,
+  "dependencies": { "paperclipai": "2026.1221.0" } }
