@@ -1,0 +1,81 @@
+{ lib, stdenvNoCC, fetchurl, nodejs_24, cacert, makeWrapper }:
+let
+  inherit (lib.importJSON ./package.json) version;
+
+  # Pinned npm: node may drift with the consumer's nixpkgs, npm may not.
+  npm = fetchurl {
+    url = "https://registry.npmjs.org/npm/-/npm-11.21.3.tgz";
+    hash = "sha256-7l/GjnJMS9ujjbnZbZxmHU5zbkvnABrkTS+7qlIVlRQ=";
+  };
+
+  shim = cli: var: pkg: ''
+    #!/bin/sh
+    bin=$(command -v ${cli}) || { echo "${pkg}: '${cli}' not found on PATH; enable its adapter in services.paperclip" >&2; exit 127; }
+    export ${var}="$bin"
+    exec node "''${0%/*}/../@agentclientprotocol/${pkg}/dist/index.js" "$@"
+  '';
+
+  deps = stdenvNoCC.mkDerivation {
+    pname = "paperclip-node-modules";
+    inherit version;
+    src = lib.fileset.toSource {
+      root = ./.;
+      fileset = lib.fileset.unions [ ./package.json ./package-lock.json ];
+    };
+    nativeBuildInputs = [ nodejs_24 cacert ];
+    buildPhase = ''
+      runHook preBuild
+      export HOME=$TMPDIR npm_config_cache=$TMPDIR/cache
+      mkdir $TMPDIR/npm && tar -xzf ${npm} -C $TMPDIR/npm --strip-components=1
+      # npm ci rejects the release: bundled @agentclientprotocol/sdk 1.4.0 vs declared ^1.9.0
+      node $TMPDIR/npm/bin/npm-cli.js install --ignore-scripts --no-audit --no-fund --no-save
+      rm -f node_modules/.package-lock.json
+
+      # Prune vendored CLIs in every copy (top level and nested); nixpkgs provides them.
+      for nm in node_modules node_modules/@paperclipai/server/node_modules; do
+        rm -rf $nm/@anthropic-ai/claude-agent-sdk-linux-x64/claude \
+               $nm/@openai/codex-linux-x64/vendor \
+               $nm/@github/copilot-linux-x64/copilot \
+               $nm/opencode-linux-x64*/bin/opencode
+        if [ -e $nm/.bin/claude-agent-acp ]; then
+          rm $nm/.bin/claude-agent-acp $nm/.bin/codex-acp
+          cat > $nm/.bin/claude-agent-acp <<'EOF'
+      ${shim "claude" "CLAUDE_CODE_EXECUTABLE" "claude-agent-acp"}EOF
+          cat > $nm/.bin/codex-acp <<'EOF'
+      ${shim "codex" "CODEX_PATH" "codex-acp"}EOF
+          chmod +x $nm/.bin/claude-agent-acp $nm/.bin/codex-acp
+        fi
+      done
+      runHook postBuild
+    '';
+    installPhase = "mkdir $out && cp -r node_modules $out/"; # node resolves from realpath: dir must be named node_modules
+    dontPatchShebangs = true;
+    dontFixup = true;
+    outputHashMode = "recursive";
+    outputHashAlgo = "sha256";
+    outputHash = "sha256-gxWuABrjG7zujhTvItRZD6CXuLn4Gck/xNAjQrtytSg=";
+    passthru = { inherit npm; }; # update.sh regenerates the lock with this npm
+  };
+in
+stdenvNoCC.mkDerivation {
+  pname = "paperclip";
+  inherit version;
+  dontUnpack = true;
+  nativeBuildInputs = [ makeWrapper ];
+  installPhase = ''
+    mkdir -p $out/bin $out/lib/paperclip
+    ln -s ${deps}/node_modules $out/lib/paperclip/node_modules
+    makeWrapper ${nodejs_24}/bin/node $out/bin/paperclip-server \
+      --add-flags ${deps}/node_modules/@paperclipai/server/dist/index.js
+    makeWrapper ${nodejs_24}/bin/node $out/bin/paperclipai \
+      --add-flags ${deps}/node_modules/paperclipai/dist/index.js
+  '';
+  passthru = { inherit deps; };
+  meta = {
+    description = "Paperclip AI agent orchestration server";
+    homepage = "https://github.com/paperclipai/paperclip";
+    license = [ lib.licenses.mit lib.licenses.unfree ]; # the bundled JS Claude Agent SDK is proprietary
+    platforms = [ "x86_64-linux" ];
+    mainProgram = "paperclip-server";
+  };
+}
