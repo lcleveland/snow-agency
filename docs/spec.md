@@ -164,7 +164,8 @@ Environment (fixed by the module unless noted):
 | `PAPERCLIP_PUBLIC_URL` | `publicUrl`, if set |
 | `PAPERCLIP_AUTH_DISABLE_SIGN_UP` | `auth.disableSignUp` |
 | `PAPERCLIP_MIGRATION_AUTO_APPLY` | `true` |
-| `DATABASE_URL` | local: `postgres://<user>@/<name>?host=/run/postgresql`; external: exported by the wrapper from the credential |
+| `DATABASE_URL` | local: `postgres:///<name>`; external: exported by the wrapper from the credential |
+| `PGHOST`, `PGUSER` | local only: `/run/postgresql`, `<user>` (the bundled postgres.js reads the socket from `PGHOST`; [#16](https://github.com/lcleveland/snow-agency/issues/16)) |
 | `PAPERCLIP_PG_DUMP_PATH` | local: `${config.services.postgresql.package}/bin/pg_dump`. External: `lib.mkDefault "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump"` (newest major when the consumer's nixpkgs has it, else the default; [#16](https://github.com/lcleveland/snow-agency/issues/16)) (a newer pg_dump dumps older servers; override via `environment`; backup-lib falls back to its JS dumper on failure). ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22)) |
 | `PAPERCLIP_ADAPTERS_FILE` | store path of the generated adapters JSON (always set) |
 | `HERMES_HOME` | `/var/lib/paperclip/.hermes` (see [Hermes](#hermes)) |
@@ -202,7 +203,7 @@ Sources: [Database (#5)](https://github.com/lcleveland/snow-agency/issues/5), [R
 Local mode (`database.createLocally = true`, default):
 
 - `services.postgresql.enable = true`; `ensureDatabases = [ name ]`; `ensureUsers = [{ name = user; ensureDBOwnership = true; }]`.
-- Peer auth over `/run/postgresql`, no password. `DATABASE_URL = postgres://<user>@/<name>?host=/run/postgresql`.
+- Peer auth over `/run/postgresql`, no password. `DATABASE_URL = postgres:///<name>` with `PGHOST=/run/postgresql` and `PGUSER=<user>`. The form `postgres://<user>@/<name>?host=…` crashes the server (Node's URL parser rejects userinfo with an empty host, and postgres.js ignores `?host=`). pg_dump (libpq) inherits the same env. ([#16](https://github.com/lcleveland/snow-agency/issues/16))
 - The module never sets `services.postgresql.package`. It asserts PG ≥ 15 (migrations use `NULLS NOT DISTINCT`) and never forces a major version on an existing cluster.
 - `max_connections` is not touched.
 
@@ -403,7 +404,7 @@ Run on a real x86_64 NixOS host with the module enabled, `local_trusted`, local 
    `find $(nix build --print-out-paths .#paperclip.deps)/node_modules -name package.json -not -path '*/test*' -print0 | xargs -0 jq -r 'select(.scripts.install or .scripts.postinstall or .scripts.preinstall) | .name' | sort -u`
 3. **Boots with an empty adapter list.** No adapters enabled; `cat` the `PAPERCLIP_ADAPTERS_FILE` path from `systemctl show paperclip -p Environment` → `[]`; `curl -fsS http://127.0.0.1:3100/api/health` → 200.
 4. **systemd-notify readiness.** `time systemctl restart paperclip` returns only once ready; then `/api/health` → 200 immediately; `systemctl show paperclip -p Type,ActiveState,SubState` → `notify active running`; `journalctl -u paperclip -b | grep -i 'notification'` shows no rejected-PID messages.
-5. **Peer-auth socket URL.** With `DATABASE_URL=postgres://paperclip@/paperclip?host=/run/postgresql`, step 3 passes (postgres.js accepts the socket form).
+5. **Peer-auth socket URL.** With `DATABASE_URL=postgres:///paperclip`, `PGHOST=/run/postgresql` and `PGUSER=paperclip`, step 3 passes.
 6. **Fresh DB, all migrations.** On a fresh role-owned DB (PG 15, the asserted floor): first start applies all migrations; `sudo -u postgres psql paperclip -c '\dx'` lists `pg_trgm` and `fuzzystrmatch`.
 7. **`hermes chat -q` without a TTY.** `systemd-run --wait --pipe -p User=paperclip -p Environment=HOME=/var/lib/paperclip -p Environment=HERMES_HOME=/var/lib/paperclip/.hermes <hermes> chat -q 'reply ok' -m <model> --provider custom --base-url http://127.0.0.1:11434/v1 </dev/null` exits 0.
 8. **Hermes `minimal` closure size.** `nix path-info -Sh <hermes store path from the unit PATH>`; record it in the README.

@@ -9,6 +9,10 @@ let
   contains = msg: needle: hay: is "${msg}: '${needle}' not found" (lib.hasInfix needle hay);
   adaptersJson = c: builtins.readFile (env c).PAPERCLIP_ADAPTERS_FILE;
   lacks = msg: needle: hay: is "${msg}: '${needle}' should be absent" (!lib.hasInfix needle hay);
+  cliPkg = c: lib.findFirst (p: lib.getName p == "paperclip-cli") null c.environment.systemPackages;
+  cli = c: builtins.readFile "${cliPkg c}/bin/paperclip-cli";
+  cliConfig = c: builtins.fromJSON (builtins.readFile
+    (builtins.head (builtins.match ".*PAPERCLIP_CONFIG=([^ ;'\n]+).*" (cli c))));
 in
 {
   defaults = {
@@ -38,9 +42,12 @@ in
         PAPERCLIP_BIND = "loopback";
         PORT = "3100";
         PAPERCLIP_MIGRATION_AUTO_APPLY = "true";
+        PAPERCLIP_AUTH_DISABLE_SIGN_UP = "false";
         DATABASE_POOL_MAX = "10";
         DATABASE_DEDICATED_CONNECTION_MAX = "8";
-        DATABASE_URL = "postgres://paperclip@/paperclip?host=/run/postgresql";
+        DATABASE_URL = "postgres:///paperclip";
+        PGHOST = "/run/postgresql";
+        PGUSER = "paperclip";
         PAPERCLIP_PG_DUMP_PATH = "${c.services.postgresql.package}/bin/pg_dump";
       } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" "PAPERCLIP_ADAPTERS_FILE" ]))
       (is "no PAPERCLIP_CONFIG" (!(env c) ? PAPERCLIP_CONFIG))
@@ -81,6 +88,40 @@ in
       (contains "secret written under umask 077" "umask 077" (script c))
       (contains "exports jwt secret" "export PAPERCLIP_AGENT_JWT_SECRET" (script c))
       (lacks "no credential read" "CREDENTIALS_DIRECTORY" (script c))
+      (lacks "bootstrap never automatic" "bootstrap" (script c))
+      # paperclip-cli
+      (is "paperclip-cli installed" (cliPkg c != null))
+      (contains "cli refuses non-root" "id -u" (cli c))
+      (contains "cli runs as paperclip" "runuser -m -u paperclip" (cli c))
+      (contains "cli runs paperclipai" "/bin/paperclipai" (cli c))
+      (contains "cli has unit env" "PAPERCLIP_INSTANCE_ID=default" (cli c))
+      (contains "cli sources environmentFiles" "/run/secrets/paperclip.env" (cli c))
+      (contains "cli reads generated jwt secret" "/var/lib/paperclip/instances/default/secrets/agent-jwt-secret" (cli c))
+      (lacks "cli never generates secrets" "/dev/urandom" (cli c))
+      (eq "cli config.json" {
+        "$meta" = { version = 1; updatedAt = "1970-01-01T00:00:00.000Z"; source = "configure"; };
+        database.mode = "postgres";
+        logging.mode = "file";
+        server = { deploymentMode = "authenticated"; exposure = "private"; };
+      } (cliConfig c))
+    ];
+  };
+
+  authenticated = {
+    config.services.paperclip = {
+      deploymentMode = "authenticated";
+      auth = { secretFile = "/run/secrets/auth"; disableSignUp = true; };
+      publicUrl = "https://pc.example";
+    };
+    check = c: [
+      (clean c)
+      (eq "LoadCredential" [ "auth-secret:/run/secrets/auth" ] (sc c).LoadCredential)
+      (contains "reads auth credential" ''$CREDENTIALS_DIRECTORY/auth-secret'' (script c))
+      (contains "exports auth secret" "export BETTER_AUTH_SECRET" (script c))
+      (eq "PAPERCLIP_AUTH_DISABLE_SIGN_UP" "true" (env c).PAPERCLIP_AUTH_DISABLE_SIGN_UP)
+      (contains "cli reads auth secret file" "/run/secrets/auth" (cli c))
+      (contains "cli exports auth secret" "export BETTER_AUTH_SECRET" (cli c))
+      (contains "cli exports public url" "PAPERCLIP_PUBLIC_URL=https://pc.example" (cli c))
     ];
   };
 
@@ -138,6 +179,7 @@ in
       (eq "no database-url credential" [ ] (sc c).LoadCredential)
       (lacks "no DATABASE_URL in wrapper" "DATABASE_URL" (script c))
       (is "max_connections untouched" (!(c.services.postgresql.settings ? max_connections)))
+      (contains "cli exports unit DATABASE_URL" "DATABASE_URL=postgres:///paperclip" (cli c))
     ];
   };
   # nixpkgs ensureDBOwnership only works when the DB is named after the role.
@@ -165,6 +207,7 @@ in
       (contains "reads credential" ''DATABASE_URL=$(< "$CREDENTIALS_DIRECTORY/database-url")'' (script c))
       (contains "exports DATABASE_URL" "export DATABASE_URL" (script c))
       (contains "newest pg_dump" "-postgresql-19." (env c).PAPERCLIP_PG_DUMP_PATH)
+      (contains "cli reads database-url file" "DATABASE_URL=$(< /run/secrets/db-url)" (cli c))
     ];
   };
   dbExternalPgDumpOverride = {
