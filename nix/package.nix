@@ -69,6 +69,10 @@ let
         --replace-fail 'args.push("--dir", effectiveExecutionCwd);' 'args.push("--standalone");' \
         --replace-fail 'stdin: prompt,' 'stdin: prompt, env: { ...preparedRuntimeConfig.env, PWD: cwd },'
 
+      # Copilot runs on Paperclip's runner lane (#42): materialize its SHA-pinned closure into
+      # server/provider-assets (the postinstall --ignore-scripts skipped), then drop the npm copy.
+      (cd node_modules/@paperclipai/server && node scripts/install-copilot-assets.mjs)
+
       # Prune vendored CLIs in every copy (top level and nested); nixpkgs provides them.
       for nm in node_modules node_modules/@paperclipai/server/node_modules; do
         rm -rf $nm/@anthropic-ai/claude-agent-sdk-linux-x64/claude \
@@ -91,7 +95,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-cbf839p8dYAO5Bryh00uWke0J8tWCQFZWWv0VaQf+uE=";
+    outputHash = "sha256-Gi7nx10PAdJwOEwcYp2iJMpaej+3N6l6dAY+h9a5vrw=";
     passthru = { inherit npm; }; # update.sh regenerates the lock with this npm
   };
 in

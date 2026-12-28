@@ -103,10 +103,24 @@ Provider keys go in `environmentFiles` (every agent sees them; per-adapter files
 Neither is packaged. Enabling them without a `package` fails evaluation. nixpkgs `grok-cli` (superagent-ai) is
 **not** xAI's Grok Build; do not use it as `grok_local.package`.
 
+## GitHub Copilot (`paperclip_runner`)
+
+```nix
+services.paperclip.adapters.paperclip_runner.enable = true;
+```
+
+Copilot runs on Paperclip's own runner lane with the Copilot build Paperclip pins (1.0.88 at this release), not
+nixpkgs `github-copilot-cli`. Sign in by saving a Copilot token connection in the agent's settings.
+
+- **Host-wide change:** the toggle sets `programs.nix-ld.enable = true`. `paperclip-runnerd` and the pinned Copilot
+  binary are generic glibc executables, and their digests are checked, so they cannot be patched. With nix-ld any
+  generic Linux binary on the host runs, including ones agents download.
+- The package always carries the Copilot closure (~330 MB), whether or not the toggle is on.
+- Not yet verified under the unit's hardening (`NoNewPrivileges`, no capabilities) ([#42](https://github.com/lcleveland/snow-agency/issues/42)).
+
 ## Unsupported
 
-- copilot: its platform binaries are not installed under `--ignore-scripts`.
-- `paperclip_runner`: a digest-pinned glibc runner lane that does not run on NixOS.
+- The community `copilot_local` adapter: third-party code; use `paperclip_runner` above.
 - Non-local environment drivers (ssh, sandbox, plugin).
 - `acpx_local` is a retired tombstone upstream; there is no toggle.
 

@@ -137,5 +137,5 @@ wrong. To fix it:
 - NixOS VM tests, aarch64-linux, non-NixOS installs (Docker, nix-darwin, home-manager).
 - Per-agent Unix users, Paperclip's sandbox driver, egress allowlisting (see the [trust model](docs/trust-model.md)).
 - Managing `services.ollama` beyond pointing OpenCode at it.
-- Packaging grok or kimi; copilot, `paperclip_runner` and non-local environment drivers.
+- Packaging grok or kimi; non-local environment drivers.
 - A scheduled update job. Maintainers bump with `./update.sh <version>`.
