@@ -344,7 +344,8 @@ in
       wants = [ "network-online.target" ];
       requires = lib.optional db.createLocally "postgresql.target";
       # python3Minimal: browser sign-in (Connect a model) spawns `python3 -u -c <pty bridge>`; stdlib only.
-      path = [ cfg.package.nodejs pkgs.git pkgs.python3Minimal ]
+      # curl, jq: the bundled Paperclip skills call the API with them (#34).
+      path = [ cfg.package.nodejs pkgs.git pkgs.python3Minimal pkgs.curl pkgs.jq ]
         ++ lib.filter (p: p != null) (lib.mapAttrsToList (_: a: a.package or null) enabledAdapters);
 
       environment = {
