@@ -1,0 +1,80 @@
+# Adapters
+
+Each adapter type is an off-by-default toggle, `services.paperclip.adapters.<type>.enable`. Enabling one adds it
+to the instance allowlist (`PAPERCLIP_ADAPTERS_FILE`) and puts its `package` on the unit `PATH`. Every type not
+enabled is disabled, and the UI cannot re-enable it (`403 settings_operator_managed`).
+
+| Toggle | Default `package` | Engine | Notes |
+|---|---|---|---|
+| `claude_local` | `pkgs.claude-code` (unfree) | ACP, `cli` fallback | |
+| `codex_local` | `pkgs.codex` | ACP, `cli` fallback | |
+| `gemini_local` | `pkgs.gemini-cli` | ACP (`gemini --acp`) | lags upstream |
+| `kimi_local` | `null` | ACP (`kimi acp`) | bring your own `package` |
+| `grok_local` | `null` | CLI | bring your own `package` |
+| `opencode_local` | `pkgs.opencode` | CLI | nixpkgs 2.x; Paperclip qualifies 1.18.x |
+| `pi_local` | `pkgs.pi-coding-agent` | CLI | |
+| `cursor` | `pkgs.cursor-cli` (unfree), wrapped to add `bin/agent` | CLI | adapter runs `agent`; nixpkgs ships `cursor-agent` |
+| `hermes_local` | hermes-agent `minimal` (flake input) | CLI | see [Hermes](hermes.md) |
+| `cursor_cloud`, `hermes_gateway`, `openclaw_gateway`, `process`, `http` | no `package` option | n/a | enable only allows the type |
+
+Unfree: `claude-code` and `cursor-cli` need your `allowUnfreePredicate` (see the [README](../README.md#install)).
+
+## Stale nixpkgs versions and `package` overrides
+
+nixpkgs often lags the CLIs Paperclip expects. Override per adapter:
+
+<!-- eval: adapter-override -->
+```nix
+{ pkgs, ... }:
+{
+  services.paperclip.adapters = {
+    gemini_local = { enable = true; package = pkgs.gemini-cli; }; # or your own newer build
+    kimi_local = { enable = true; package = pkgs.hello; };        # placeholder: your kimi CLI derivation
+  };
+}
+```
+
+- **gemini:** nixpkgs marks `gemini-cli` for removal and prints a deprecation warning (Google is replacing it
+  with Antigravity CLI). It still works for now; expect the package to change or disappear from nixpkgs.
+- **opencode:** nixpkgs ships 2.x; Paperclip is qualified on 1.18.x. Pin an older build if runs misbehave.
+- **claude:** the Claude Agent SDK bundled in Paperclip targets Claude Code 2.1.257; see the model gate below.
+
+## Engines: ACP default, `cli` fallback
+
+claude and codex run through ACP by default. The ACP shims run the `claude` / `codex` from the unit `PATH`, so
+the Nix-pinned CLI is used either way. The module cannot change engines.
+
+- If an ACP run fails, set `"engine": "cli"` in that agent's adapterConfig.
+- **Newest-model gate:** a claude model newer than the bundled Claude Code 2.1.257 supports is rejected on ACP
+  (`localClaudeAcpVersionMismatch`). Use `"engine": "cli"`, or keep ACP and set per-agent
+  `"env": { "CLAUDE_CODE_EXECUTABLE": "<path to a newer claude>" }`.
+
+## Logins
+
+Provider keys go in `environmentFiles` (every agent sees them; per-adapter files add no isolation).
+
+| CLI | How |
+|---|---|
+| claude | API key, or `setup-token` from the UI |
+| codex | Paperclip per-agent secrets, or device login from the UI (`--device-auth`; lands in the agent's `CODEX_HOME`) |
+| grok | device login from the UI (`--device-auth`) |
+| gemini, cursor | **API key preferred**; else one-time `sudo -u paperclip -H <cli> login` |
+| kimi | one-time `sudo -u paperclip -H kimi login` |
+| hermes | API key; OAuth providers need a one-time device login (see [Hermes](hermes.md)) |
+
+## grok and kimi
+
+Neither is packaged. Enabling them without a `package` fails evaluation. nixpkgs `grok-cli` (superagent-ai) is
+**not** xAI's Grok Build; do not use it as `grok_local.package`.
+
+## Unsupported
+
+- copilot: its platform binaries are not installed under `--ignore-scripts`.
+- `paperclip_runner`: a digest-pinned glibc runner lane that does not run on NixOS.
+- Non-local environment drivers (ssh, sandbox, plugin).
+- `acpx_local` is a retired tombstone upstream; there is no toggle.
+
+## Disabling a type
+
+Disabling only hides the type from agent creation. Existing agents keep the type, but its CLI leaves the unit
+`PATH`. **Reassign those agents to another adapter first**, then disable.

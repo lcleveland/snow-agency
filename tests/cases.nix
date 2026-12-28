@@ -13,6 +13,12 @@ let
   cli = c: builtins.readFile "${cliPkg c}/bin/paperclip-cli";
   cliConfig = c: builtins.fromJSON (builtins.readFile
     (builtins.head (builtins.match ".*PAPERCLIP_CONFIG=([^ ;'\n]+).*" (cli c))));
+  # Body of the fenced block right after `<!-- eval: name -->` in a doc, minus the fence's language line.
+  docBlock = file: name:
+    let block = lib.elemAt (lib.splitString "```" (lib.elemAt (lib.splitString "<!-- eval: ${name} -->" (builtins.readFile file)) 1)) 1;
+    in lib.concatStringsSep "\n" (lib.drop 1 (lib.splitString "\n" block));
+  docModule = file: name: import (builtins.toFile "${name}.nix" (docBlock file name));
+  drvPaths = c: map (p: p.drvPath) (svc c).path; # forces each package, incl. the unfree check
 in
 {
   defaults = {
@@ -318,6 +324,59 @@ in
       (eq "HERMES_HOME" "/var/lib/paperclip/.hermes" (env c).HERMES_HOME)
       (eq "ollama untouched" false c.services.ollama.enable)
       (eq "adapters file" [ { adapterType = "hermes_local"; enabled = true; } ] (builtins.fromJSON (adaptersJson c)))
+    ];
+  };
+  # Docs examples (README.md, docs/*.md): evaluated verbatim from the markdown.
+  docLocalTrusted = {
+    config = docModule ../README.md "local-trusted";
+    check = c: [ (clean c) (eq "mode" "local_trusted" (env c).PAPERCLIP_DEPLOYMENT_MODE) (is "builds codex" (drvPaths c != [ ])) ];
+  };
+  docAuthenticated = {
+    config = docModule ../README.md "authenticated";
+    check = c: [
+      (clean c)
+      (eq "bind" "lan" (env c).PAPERCLIP_BIND)
+      (eq "public url" "https://paperclip.example.com" (env c).PAPERCLIP_PUBLIC_URL)
+      (eq "LoadCredential" [ "auth-secret:/run/secrets/paperclip-auth-secret" ] (sc c).LoadCredential)
+    ];
+  };
+  docUnfree = {
+    config = { lib, ... }@args: lib.mkMerge [
+      (docModule ../README.md "unfree" args)
+      { services.paperclip.adapters = { claude_local.enable = true; cursor.enable = true; }; }
+    ];
+    check = c: [ (clean c) (is "unfree CLIs evaluate" (builtins.length (drvPaths c) > 2)) ];
+  };
+  docAdapterOverride = {
+    config = docModule ../docs/adapters.md "adapter-override";
+    check = c: [ (clean c) (is "kimi package on PATH" (lib.any (p: lib.getName p == "hello") (svc c).path)) ];
+  };
+  docOllama = {
+    config = docModule ../docs/hermes.md "ollama";
+    check = c: [
+      (clean c)
+      (eq "ollama on" true c.services.ollama.enable)
+      (eq "ctx" "65536" c.systemd.services.ollama.environment.OLLAMA_CONTEXT_LENGTH)
+      (is "builds" (drvPaths c != [ ] && c.systemd.services.ollama.serviceConfig.ExecStart != ""))
+    ];
+  };
+  docHermesEnv = {
+    config = docModule ../docs/hermes.md "hermes-env";
+    check = c: [ (clean c) (eq "safe root" "/var/lib/paperclip/instances/default/workspaces" (env c).HERMES_WRITE_SAFE_ROOT) ];
+  };
+  docHermesJson = {
+    config = { };
+    check = _: let j = builtins.fromJSON (docBlock ../docs/hermes.md "hermes-local-json"); in [
+      (eq "quiet" true j.quiet)
+      (eq "base url matches" (lib.last j.extraArgs) j.env.OPENAI_BASE_URL)
+    ];
+  };
+  docExternalDb = {
+    config = docModule ../docs/operations.md "external-db";
+    check = c: [
+      (clean c)
+      (eq "LoadCredential" [ "database-url:/run/secrets/paperclip-db-url" ] (sc c).LoadCredential)
+      (eq "no local postgres" false c.services.postgresql.enable)
     ];
   };
 }
