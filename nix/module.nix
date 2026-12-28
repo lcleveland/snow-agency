@@ -184,6 +184,13 @@ in
       recording Claude Code's reported cost for browser-login (subscription) Claude runs as subscription
       usage charges, which count toward budgets. Only correct when the Claude account bills all usage at API
       list rates (usage-based Enterprise); on Pro/Max or seats with included usage it overstates spend (#36)'';
+    persistedPaths = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      readOnly = true;
+      default = [ stateDir ] ++ lib.optional db.createLocally pg.dataDir;
+      defaultText = lib.literalExpression ''[ "/var/lib/paperclip" ] ++ lib.optional database.createLocally config.services.postgresql.dataDir'';
+      description = "State to keep across reboots on an ephemeral root (impermanence). Read-only; the module does not set up persistence, so add this list to your persistence directories.";
+    };
     auth.disableSignUp = lib.mkOption {
       type = lib.types.bool;
       default = true;

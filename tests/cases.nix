@@ -440,6 +440,14 @@ in
     config = { };
     check = c: [ (is "no usage-billed flag by default" (!(env c) ? PAPERCLIP_CLAUDE_USAGE_BILLED)) ];
   };
+  persistedPathsLocalDb = {
+    config.services.postgresql.dataDir = "/var/lib/postgresql/15";
+    check = c: [ (eq "state dir and local PG data dir" [ "/var/lib/paperclip" "/var/lib/postgresql/15" ] c.services.paperclip.persistedPaths) ];
+  };
+  persistedPathsExternalDb = {
+    config.services.paperclip.database = { createLocally = false; urlFile = "/run/secrets/db-url"; };
+    check = c: [ (eq "state dir only" [ "/var/lib/paperclip" ] c.services.paperclip.persistedPaths) ];
+  };
   agentShell = {
     config = { };
     check = c: [ (eq "SHELL is bash" "bash" (baseNameOf (env c).SHELL)) ];

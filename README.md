@@ -114,6 +114,7 @@ literal would copy the secret into the world-readable store.
 | `database.name` | `"paperclip"` | Local DB name. Must equal `database.user`. Unused for external DBs. |
 | `database.user` | `"paperclip"` | Local DB role. Must be `paperclip` (the system user). |
 | `database.urlFile` | `null` | External DB: file holding `DATABASE_URL`. Required when `createLocally = false`. |
+| `persistedPaths` | read-only | Paths to persist on an ephemeral root: `/var/lib/paperclip`, plus the PostgreSQL data dir when `createLocally`. See [impermanence](docs/operations.md#impermanence). |
 | `adapters.<type>.enable` | `false` | Allow the adapter type and put its CLI on the unit `PATH`. |
 | `adapters.<type>.package` | per type | The CLI. See [adapters](docs/adapters.md). |
 
