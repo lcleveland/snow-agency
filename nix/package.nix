@@ -31,6 +31,11 @@ let
       node $TMPDIR/npm/bin/npm-cli.js install --ignore-scripts --no-audit --no-fund --no-save
       rm -f node_modules/.package-lock.json
 
+      # The ACP shim below runs nixpkgs claude, so the bundled-version gate is a false positive (#29).
+      substituteInPlace node_modules/@paperclipai/adapter-claude-local/dist/server/acp.js --replace-fail \
+        'async function localClaudeAcpVersionMismatch(config, readBundledVersion = readBundledClaudeCodeVersion) {' \
+        'async function localClaudeAcpVersionMismatch(config, readBundledVersion = readBundledClaudeCodeVersion) { return null;'
+
       # Prune vendored CLIs in every copy (top level and nested); nixpkgs provides them.
       for nm in node_modules node_modules/@paperclipai/server/node_modules; do
         rm -rf $nm/@anthropic-ai/claude-agent-sdk-linux-x64/claude \
@@ -53,7 +58,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-gxWuABrjG7zujhTvItRZD6CXuLn4Gck/xNAjQrtytSg=";
+    outputHash = "sha256-sVH3XRR6C6dXO1G40Zaes18FFv9WLPfiANx13oSNOYo=";
     passthru = { inherit npm; }; # update.sh regenerates the lock with this npm
   };
 in

@@ -45,9 +45,10 @@ claude and codex run through ACP by default. The ACP shims run the `claude` / `c
 the Nix-pinned CLI is used either way. The module cannot change engines.
 
 - If an ACP run fails, set `"engine": "cli"` in that agent's adapterConfig.
-- **Newest-model gate:** a claude model newer than the bundled Claude Code 2.1.257 supports is rejected on ACP
-  (`localClaudeAcpVersionMismatch`). Use `"engine": "cli"`, or keep ACP and set per-agent
-  `"env": { "CLAUDE_CODE_EXECUTABLE": "<path to a newer claude>" }`.
+- **Newest models:** upstream rejects claude models newer than the SDK's bundled Claude Code 2.1.257 on ACP.
+  The package patches that check out, because the ACP shim runs the nixpkgs `claude`, not the bundled one
+  ([#29](https://github.com/lcleveland/snow-agency/issues/29)). If nixpkgs `claude` is older than a model needs,
+  the error comes from `claude` itself; override `adapters.claude_local.package` with a newer one.
 
 ## Logins
 

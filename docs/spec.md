@@ -249,7 +249,8 @@ Rules:
 - No toggle for `paperclip_runner` or copilot (unsupported on NixOS: digest-pinned glibc runner lane; copilot assets are not materialized under `--ignore-scripts`).
 - No toggle for the retired `acpx_local` tombstone (it always fails with `acpx_local_retired`). ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 - The module never sets `PAPERCLIP_RUNNER_BINARY` (silent fallback to the vendored daemon) and asserts that `environment` sets neither it nor `PAPERCLIP_ADAPTERS`.
-- The module cannot change engines. Upstream ACP stays the default; `engine: "cli"` is the documented per-agent fallback, also required for claude models newer than the bundled Claude Code 2.1.257 (or set per-agent `env.CLAUDE_CODE_EXECUTABLE`). ACP counts as supported only after the skew run in the checklist passes.
+- The module cannot change engines. Upstream ACP stays the default; `engine: "cli"` is the documented per-agent fallback. ACP counts as supported only after the skew run in the checklist passes.
+- The package patches out upstream's ACP newest-model gate (`localClaudeAcpVersionMismatch` returns `null`, `substituteInPlace --replace-fail` in the FOD). The gate compares the model against the SDK's bundled Claude Code 2.1.257, but our shim runs nixpkgs `claude`, so on this package it only produced false rejections. The gate already skips remote targets. Trade-off: if nixpkgs `claude` ever lags a model's minimum, `claude` itself reports the error. ([#29](https://github.com/lcleveland/snow-agency/issues/29))
 - The module does not set `CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH` on the unit (the ACP env allowlist drops them).
 - Disabling a toggle only hides the type from creation; existing agents keep it. Docs: reassign those agents first.
 - Per-agent `adapterConfig` (`command`, `agentCommand`, `env.*`) is editable in the UI and can point outside the Nix pin. The module cannot lock it.
@@ -385,7 +386,7 @@ Files and required content:
 `docs/adapters.md`
 
 - Toggle table (above), unfree adapters, stale nixpkgs versions and `package` overrides.
-- ACP default; `engine: "cli"` fallback; newest-claude-model gate (bundled 2.1.257) and the per-agent `env.CLAUDE_CODE_EXECUTABLE` workaround.
+- ACP default; `engine: "cli"` fallback; upstream's newest-claude-model gate is patched out because the ACP shim runs nixpkgs `claude` ([#29](https://github.com/lcleveland/snow-agency/issues/29)).
 - Logins per CLI; API keys preferred for gemini and cursor.
 - grok/kimi: bring your own `package`; nixpkgs `grok-cli` (superagent-ai) is not xAI's Grok Build.
 - Unsupported: copilot, `paperclip_runner`, non-local environment drivers.
@@ -434,7 +435,7 @@ Run on a real x86_64 NixOS host with the module enabled, default `authenticated`
    - the run log has no OpenRouter fallback and no "No LLM provider configured";
    - first-turn latency fits within `timeoutSec`.
 10. **ACP vs CLI skew, claude and codex.** For each, run a task with the default ACP engine and again with `engine: "cli"`. During each run: `readlink /proc/$(pgrep -n -x claude)/exe` (resp. `codex`) is the nixpkgs store path. Both lanes complete.
-11. **Newest-claude-model gate.** Pick a model newer than the bundled Claude Code 2.1.257 supports: ACP rejects it (`localClaudeAcpVersionMismatch`); `engine: "cli"` (or per-agent `env.CLAUDE_CODE_EXECUTABLE`) runs it.
+11. **Newest claude model on ACP.** With a model newer than the SDK's bundled Claude Code 2.1.257 supports (e.g. `claude-opus-5-5`), a task on the default ACP engine completes, and `readlink /proc/$(pgrep -n -x claude)/exe` is the nixpkgs store path ([#29](https://github.com/lcleveland/snow-agency/issues/29)).
 12. **Codex login reaches per-agent `CODEX_HOME`.** Do the UI device login for a codex agent; `ls /var/lib/paperclip/instances/default/companies/*/agents/*/codex-home/auth.json` shows the file for that agent.
 13. **nixpkgs gemini supports `--acp`.** `<gemini> --help | grep -- --acp`; a `gemini_local` task completes on the default ACP engine.
 14. **Codex sandbox under the unit.** A codex task that runs a shell command succeeds under `NoNewPrivileges=true` and an empty capability set (no bwrap/namespace errors in the run log).
