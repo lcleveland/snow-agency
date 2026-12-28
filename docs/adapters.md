@@ -126,7 +126,38 @@ nixpkgs `github-copilot-cli`. Sign in by saving a Copilot token connection in th
 - The package always carries the Copilot closure (~330 MB), whether or not the toggle is on.
 - Not yet verified under the unit's hardening (`NoNewPrivileges`, no capabilities) ([#42](https://github.com/lcleveland/snow-agency/issues/42)).
 
-## Unsupported
+## Headless browser
+
+```nix
+services.paperclip.browser.enable = true;
+```
+
+A headless Chromium that agents drive through Playwright MCP, for web apps with no API. It runs as `paperclip`
+with one persistent profile in `/var/lib/paperclip/browser`, so sign-ins survive between runs. End users set
+up nothing. This is not Claude in Chrome: that needs a `/login` Claude account and a signed-in Chrome extension,
+and reaches a person's own browser.
+
+**Give an agent the browser** (Claude, `engine: "cli"`; ACP not checked): in its adapter config set
+`extraArgs: ["--mcp-config", "/etc/paperclip/browser-mcp.json"]`. The tools appear as `mcp__browser__*`. This
+works alongside the MCP config Paperclip passes itself.
+
+**Sign in to a site** (once, and again when its session expires):
+
+1. Stop agent runs that use the browser. The profile allows one Chrome at a time.
+2. `sudo paperclip-browser-login` (optional port argument, default 9222). It opens the profile headless with
+   DevTools on `127.0.0.1`.
+3. From your PC: `ssh -L 9222:127.0.0.1:9222 <host>`, open `chrome://inspect`, add `localhost:9222` under
+   Configure, click **inspect** on the tab, and sign in there. MFA works as usual.
+4. Ctrl-C. The cookies stay in the profile.
+
+Use a dedicated service account with the least rights the agent needs.
+
+- **Every agent can use these sessions.** Any agent can start the browser, or read the profile and its cookies
+  (see [trust model](trust-model.md)).
+- While `paperclip-browser-login` runs, any local user can reach the DevTools port and drive the signed-in
+  browser.
+- Two runs using the browser at once: the second fails on the profile lock.
+
 
 - The community `copilot_local` adapter: third-party code; use `paperclip_runner` above.
 - Non-local environment drivers (ssh, sandbox, plugin).

@@ -132,6 +132,8 @@ All under `services.paperclip`. File options take absolute path strings outside 
 | `persistedPaths` | list of str, read-only | `[ "/var/lib/paperclip" ]` plus `services.postgresql.dataDir` when `createLocally` | What an impermanence host must persist. The module does not set persistence ([#26](https://github.com/lcleveland/snow-agency/issues/26)). |
 | `adapters.<type>.enable` | bool | `false` | Add `<type>` to the adapter allowlist (and its CLI to `PATH`). |
 | `adapters.<type>.package` | null or package | see [Adapter toggles](#adapter-toggles) | CLI put on the unit `PATH`. Only on types with a CLI. |
+| `browser.enable` | bool | `false` | Adds `paperclip-browser-mcp` (Playwright MCP, headless, full Chromium from `pkgs.playwright-driver.browsers-chromium`, profile `/var/lib/paperclip/browser`) to the unit `PATH`, `/etc/paperclip/browser-mcp.json`, and root-only `paperclip-browser-login`. See [adapters](adapters.md#headless-browser). |
+| `browser.package` | package | `pkgs.playwright-mcp` | Playwright MCP server. Its nixpkgs wrapper takes the profile only from `PLAYWRIGHT_MCP_USER_DATA_DIR`. |
 
 `environment` module defaults (`mkDefault`): `DATABASE_POOL_MAX = "10"`, `DATABASE_DEDICATED_CONNECTION_MAX = "8"`; `OPENCODE_CONFIG_CONTENT` when OpenCode and Ollama are both enabled (see [Local models](#local-models-opencode-on-ollama)).
 

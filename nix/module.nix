@@ -152,6 +152,29 @@ let
     { name = "auth.admin.passwordFile"; values = [ cfg.auth.admin.passwordFile ]; }
   ]);
 
+  # Headless browser: Playwright MCP on the full Chromium of its own Playwright, with one persistent profile.
+  browserProfile = "${stateDir}/browser";
+  browserChrome = ''chrome=$(echo ${pkgs.playwright-driver.browsers-chromium}/chromium-*/chrome-linux*/chrome)'';
+  browserMcp = pkgs.writeShellScriptBin "paperclip-browser-mcp" ''
+    ${browserChrome}
+    # shortcut: one profile, so a second agent run using the browser at the same time fails; add per-agent profiles if that bites.
+    # Env, not --user-data-dir: the nixpkgs wrapper forces isolated mode (no profile) unless this var is set.
+    export PLAYWRIGHT_MCP_USER_DATA_DIR=${browserProfile}
+    exec ${lib.getExe cfg.browser.package} --headless --executable-path "$chrome" "$@"
+  '';
+  # Root-only: opens the profile with DevTools on loopback so an operator can sign in through chrome://inspect.
+  browserLogin = pkgs.writeShellScriptBin "paperclip-browser-login" ''
+    set -eu
+    if [ "$(id -u)" -ne 0 ]; then echo "paperclip-browser-login: must be run as root" >&2; exit 1; fi
+    port=''${1:-9222}
+    ${browserChrome}
+    echo "Profile ${browserProfile}, DevTools on 127.0.0.1:$port. Any local user can reach that port while this runs."
+    echo "From your PC: ssh -L $port:127.0.0.1:$port <this host>, then chrome://inspect, Configure -> localhost:$port, inspect the tab."
+    echo "Sign in, then Ctrl-C. Stop agents using the browser first: the profile allows one Chrome at a time."
+    exec ${pkgs.util-linux}/bin/runuser -u paperclip -- env HOME=${stateDir} "$chrome" --headless=new --no-first-run \
+      --user-data-dir=${browserProfile} --remote-debugging-address=127.0.0.1 --remote-debugging-port="$port" about:blank
+  '';
+
   # Warning 1: ReadWritePaths on sensitive roots.
   rwPaths = map (p: lib.removePrefix "-" p)
     (lib.concatMap (lib.splitString " ") (lib.toList (config.systemd.services.paperclip.serviceConfig.ReadWritePaths or [ ])));
@@ -273,6 +296,13 @@ in
     adapters = lib.mapAttrs (type: package:
       { enable = lib.mkEnableOption "the `${type}` adapter (adds it to the allowlist and its CLI to `PATH`)"; }
       // lib.optionalAttrs (package != null) { inherit package; }) adapterTypes;
+    browser = {
+      enable = lib.mkEnableOption ''
+        a headless Chromium that agents drive through Playwright MCP, with one persistent profile in
+        `${browserProfile}`. Adds `paperclip-browser-mcp` to the unit `PATH`, the Claude MCP config
+        `/etc/paperclip/browser-mcp.json`, and the root-only `paperclip-browser-login` for signing in to sites'';
+      package = lib.mkPackageOption pkgs "playwright-mcp" { };
+    };
     environment = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
@@ -359,7 +389,11 @@ in
       ensureUsers = [{ name = db.user; ensureDBOwnership = true; }];
     };
 
-    environment.systemPackages = [ cli ];
+    environment.systemPackages = [ cli ] ++ lib.optional cfg.browser.enable browserLogin;
+    # Stable path for an agent's extraArgs: [ "--mcp-config" "/etc/paperclip/browser-mcp.json" ].
+    environment.etc."paperclip/browser-mcp.json" = lib.mkIf cfg.browser.enable {
+      text = builtins.toJSON { mcpServers.browser.command = lib.getExe browserMcp; };
+    };
 
     users.users.paperclip = {
       isSystemUser = true;
@@ -377,7 +411,8 @@ in
       # python3Minimal: browser sign-in (Connect a model) spawns `python3 -u -c <pty bridge>`; stdlib only.
       # curl, jq: the bundled Paperclip skills call the API with them (#34).
       path = [ cfg.package.nodejs pkgs.git pkgs.python3Minimal pkgs.curl pkgs.jq ]
-        ++ lib.filter (p: p != null) (lib.mapAttrsToList adapterPath enabledAdapters);
+        ++ lib.filter (p: p != null) (lib.mapAttrsToList adapterPath enabledAdapters)
+        ++ lib.optional cfg.browser.enable browserMcp;
 
       environment = {
         HOME = stateDir;
