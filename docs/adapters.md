@@ -56,6 +56,13 @@ The module then sets `OPENCODE_CONFIG_CONTENT` on the unit, pointing OpenCode at
 discovery briefly. To use your own OpenCode provider config instead, set
 `services.paperclip.environment.OPENCODE_CONFIG_CONTENT`.
 
+No AI connection is needed. The package patches the UI so an OpenCode model outside the managed providers
+(`anthropic`, `openai`, `google`, `openrouter`, `xai`) hides the Connection field and saves without a binding;
+runs then use the unit environment ([#31](https://github.com/lcleveland/snow-agency/issues/31)). Any agent can
+therefore use the host's Ollama. Don't pick a "Local endpoint" connection for these models: it rewrites the model to
+`paperclip/<model>`, which the test rejects. After a rebuild, clear the site data in the browser, because `/assets`
+is cached as immutable under unchanged file names.
+
 Ollama serves its default context (observed 32K) regardless of the model's maximum. If agents lose track of long
 tasks, raise it with `services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH = "65536";`.
 

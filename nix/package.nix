@@ -36,6 +36,16 @@ let
         'async function localClaudeAcpVersionMismatch(config, readBundledVersion = readBundledClaudeCodeVersion) {' \
         'async function localClaudeAcpVersionMismatch(config, readBundledVersion = readBundledClaudeCodeVersion) { return null;'
 
+      # OpenCode models outside the managed providers (ollama/…) run on the module's
+      # OPENCODE_CONFIG_CONTENT, so the UI must not demand an AI connection (#31).
+      A=node_modules/@paperclipai/server/ui-dist/assets
+      substituteInPlace $A/index-*.js --replace-fail \
+        'w=v&&y.includes(x??"")?x:v&&o&&o.mode!=="router"?o.provider:M4n(r)' \
+        'w=v&&y.includes(x??"")?x:r==="opencode_local"&&x?void 0:v&&o&&o.mode!=="router"?o.provider:M4n(r)'
+      substituteInPlace $A/NewAgent-*.js --replace-fail \
+        'v=ke??k?.aiConnection,' \
+        'v=o==="opencode_local"&&!/^(anthropic|openai|google|openrouter|xai)\//.test(C)&&C.includes("/")?void 0:ke??k?.aiConnection,'
+
       # Prune vendored CLIs in every copy (top level and nested); nixpkgs provides them.
       for nm in node_modules node_modules/@paperclipai/server/node_modules; do
         rm -rf $nm/@anthropic-ai/claude-agent-sdk-linux-x64/claude \
@@ -58,7 +68,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-sVH3XRR6C6dXO1G40Zaes18FFv9WLPfiANx13oSNOYo=";
+    outputHash = "sha256-CljGDCkyLyvtv3+SEGisfKHIZBGDEwkJzErFjvZNAZA=";
     passthru = { inherit npm; }; # update.sh regenerates the lock with this npm
   };
 in
