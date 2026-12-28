@@ -65,7 +65,7 @@ FOD (`paperclip-node-modules`):
 - Prune (before the output is hashed), every copy, top level and nested under `@paperclipai/server/node_modules`:
   - `@anthropic-ai/claude-agent-sdk-linux-x64/claude`
   - `@openai/codex-linux-x64/vendor/`
-  - `@github/copilot-linux-x64/copilot`
+  - `@github/copilot-linux-x64/copilot`, after `server/scripts/install-copilot-assets.mjs` has materialized Paperclip's SHA-pinned Copilot closure into `@paperclipai/server/provider-assets/copilot/linux-x64` (~330 MB) ([#42](https://github.com/lcleveland/snow-agency/issues/42))
   - `opencode-linux-x64*/bin/opencode`
   - `paperclip-runnerd` is **kept** (dropping it is out of scope).
 - Shims: replace `node_modules/.bin/claude-agent-acp` and `node_modules/.bin/codex-acp` with `#!/bin/sh` scripts. No store references (the output stays a valid FOD). Each shim:
@@ -241,7 +241,7 @@ The module always writes `PAPERCLIP_ADAPTERS_FILE`, a JSON array of `{"adapterTy
 
 Rules:
 
-- No toggle for `paperclip_runner` or copilot (unsupported on NixOS: digest-pinned glibc runner lane; copilot assets are not materialized under `--ignore-scripts`).
+- `paperclip_runner` (Paperclip's runner lane; GitHub Copilot runs on it) has a toggle with no `package` option. Enabling it sets `programs.nix-ld.enable = true` host-wide, because `paperclip-runnerd` and the pinned Copilot binary are generic glibc executables whose digests forbid patching. Owner accepted the host-wide loader ([#42](https://github.com/lcleveland/snow-agency/issues/42)). No toggle for the community `copilot_local` adapter (third-party code).
 - No toggle for the retired `acpx_local` tombstone (it always fails with `acpx_local_retired`). ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 - The module never sets `PAPERCLIP_RUNNER_BINARY` (silent fallback to the vendored daemon) and asserts that `environment` sets neither it nor `PAPERCLIP_ADAPTERS`.
 - The module cannot change engines. Upstream ACP stays the default; `engine: "cli"` is the documented per-agent fallback. ACP counts as supported only after the skew run in the checklist passes.
@@ -348,7 +348,7 @@ Files and required content:
 - ACP default; `engine: "cli"` fallback; upstream's newest-claude-model gate is patched out because the ACP shim runs nixpkgs `claude` ([#29](https://github.com/lcleveland/snow-agency/issues/29)).
 - Logins per CLI; API keys preferred for gemini and cursor.
 - grok/kimi: bring your own `package`; nixpkgs `grok-cli` (superagent-ai) is not xAI's Grok Build.
-- Unsupported: copilot, `paperclip_runner`, non-local environment drivers.
+- Copilot: enable `adapters.paperclip_runner` (turns on nix-ld host-wide). Unsupported: non-local environment drivers.
 - Disabling a type: reassign its agents first.
 - Local models: enable `opencode_local` + `services.ollama`, pick `ollama/<model>` in Add Agent; raising Ollama's context.
 
@@ -396,6 +396,6 @@ Sources: [map #1](https://github.com/lcleveland/snow-agency/issues/1).
 - aarch64-linux.
 - Scheduled update job.
 - Dropping `paperclip-runnerd` from the FOD.
-- Non-local environment drivers (ssh, sandbox, plugin); Copilot and `paperclip_runner` on NixOS.
+- Non-local environment drivers (ssh, sandbox, plugin).
 - Packaging grok or kimi.
 - Managing `services.ollama` beyond pointing OpenCode at it.

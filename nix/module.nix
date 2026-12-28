@@ -118,6 +118,7 @@ let
     pi_local = adapterPkg pkgs.pi-coding-agent "pkgs.pi-coding-agent";
     cursor = adapterPkg cursorCliAgent "pkgs.cursor-cli wrapped to expose bin/agent";
     cursor_cloud = null;
+    paperclip_runner = null; # GitHub Copilot and other runner providers; needs nix-ld (#42)
     openclaw_gateway = null;
     process = null;
     http = null;
@@ -266,6 +267,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # paperclip-runnerd and the pinned Copilot binary are generic glibc executables (#42).
+    programs.nix-ld.enable = lib.mkIf cfg.adapters.paperclip_runner.enable true;
     assertions = [
       {
         assertion = cfg.deploymentMode == "local_trusted" -> isLoopback cfg.host;

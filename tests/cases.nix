@@ -375,9 +375,10 @@ in
       (eq "adapters file" "[]" (adaptersJson c))
       (is "no adapter CLI on PATH" (lib.all (p: !lib.elem (lib.getName p) [ "claude-code" "codex" "gemini-cli" ]) (svc c).path))
       (eq "no engine overrides" [ ] (lib.filter (k: (env c) ? ${k}) [ "CLAUDE_CODE_EXECUTABLE" "CODEX_PATH" "PAPERCLIP_RUNNER_BINARY" ]))
-      (eq "no unsupported toggles" [ ] (lib.filter (k: c.services.paperclip.adapters ? ${k}) [ "paperclip_runner" "copilot" "copilot_local" "acpx_local" ]))
+      (eq "no unsupported toggles" [ ] (lib.filter (k: c.services.paperclip.adapters ? ${k}) [ "copilot" "copilot_local" "acpx_local" ]))
       (eq "no package on no-CLI types" [ ] (lib.filter (k: c.services.paperclip.adapters.${k} ? package)
-        [ "cursor_cloud" "openclaw_gateway" "process" "http" ]))
+        [ "cursor_cloud" "openclaw_gateway" "process" "http" "paperclip_runner" ]))
+      (is "no nix-ld by default" (!c.programs.nix-ld.enable))
       (eq "package defaults" {
         codex_local = "codex"; gemini_local = "gemini-cli";
         opencode_local = "opencode"; pi_local = "pi-coding-agent";
@@ -439,6 +440,13 @@ in
   claudeUsageBilledOff = {
     config = { };
     check = c: [ (is "no usage-billed flag by default" (!(env c) ? PAPERCLIP_CLAUDE_USAGE_BILLED)) ];
+  };
+  paperclipRunner = {
+    config.services.paperclip.adapters.paperclip_runner.enable = true;
+    check = c: [
+      (eq "adapters file" ''[{"adapterType":"paperclip_runner","enabled":true}]'' (adaptersJson c))
+      (is "nix-ld enabled" c.programs.nix-ld.enable)
+    ];
   };
   persistedPathsLocalDb = {
     config.services.postgresql.dataDir = "/var/lib/postgresql/15";
