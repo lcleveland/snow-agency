@@ -1,11 +1,11 @@
-# Applied by flake.nix (lib.modules.importApply) with hermes-agent's minimal package (patchelf-fixed there).
-{ hermes }:
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.paperclip;
   db = cfg.database;
   pg = config.services.postgresql;
   stateDir = "/var/lib/paperclip";
+  ollama = config.services.ollama;
+  ollamaHost = if lib.elem ollama.host [ "" "0.0.0.0" "::" "[::]" ] then "127.0.0.1" else ollama.host;
   secretsDir = "${stateDir}/instances/default/secrets";
 
   # Same sets as the server's network-bind.js at the pinned version.
@@ -116,9 +116,7 @@ let
     opencode_local = adapterPkg pkgs.opencode "pkgs.opencode";
     pi_local = adapterPkg pkgs.pi-coding-agent "pkgs.pi-coding-agent";
     cursor = adapterPkg cursorCliAgent "pkgs.cursor-cli wrapped to expose bin/agent";
-    hermes_local = adapterPkg hermes "inputs.hermes-agent.packages.x86_64-linux.minimal (patchelf-fixed, see flake.nix)";
     cursor_cloud = null;
-    hermes_gateway = null;
     openclaw_gateway = null;
     process = null;
     http = null;
@@ -312,6 +310,15 @@ in
       # shortcut: newest major named by hand, bump to _20 when nixpkgs adds it.
     } // lib.optionalAttrs (!db.createLocally) {
       PAPERCLIP_PG_DUMP_PATH = "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump";
+    } // lib.optionalAttrs (cfg.adapters.opencode_local.enable && ollama.enable) {
+      # Inline OpenCode provider so Add Agent lists every pulled Ollama model as ollama/<name>; only OpenCode reads it.
+      OPENCODE_CONFIG_CONTENT = builtins.toJSON {
+        provider.ollama = {
+          npm = "@ai-sdk/openai-compatible";
+          name = "Ollama";
+          options.baseURL = "http://${ollamaHost}:${toString ollama.port}/v1";
+        };
+      };
     });
 
     services.postgresql = lib.mkIf db.createLocally {
@@ -342,7 +349,6 @@ in
       environment = {
         HOME = stateDir;
         PAPERCLIP_HOME = stateDir;
-        HERMES_HOME = "${stateDir}/.hermes"; # must be $HOME/.hermes: detect-model.js reads homedir()/.hermes/config.yaml
         PAPERCLIP_INSTANCE_ID = "default";
         PAPERCLIP_DEPLOYMENT_MODE = cfg.deploymentMode;
         PAPERCLIP_DEPLOYMENT_EXPOSURE = cfg.exposure;

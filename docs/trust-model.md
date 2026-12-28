@@ -11,13 +11,13 @@ Every agent runs as the system user `paperclip`, in the same unit, with the same
 - read `/var/lib/paperclip/instances/default/secrets/master.key`, which decrypts Paperclip's stored secrets;
 - read every provider key in `environmentFiles` and every credential the unit loads (`BETTER_AUTH_SECRET`,
   `PAPERCLIP_AGENT_JWT_SECRET`, `DATABASE_URL`), so it can mint agent tokens and forge sessions;
-- read and write every other agent's workspace, CLI login and Hermes home;
+- read and write every other agent's workspace and CLI login;
 - run arbitrary commands and reach any network host.
 
 ## Defaults that widen it
 
 - **yolo / skip-permissions are the adapter defaults.** Agents run tools without asking. They share the server's `PATH` (node, git, a minimal python3, the enabled adapter CLIs); interpreters are not a boundary, the unit sandbox is.
-- **Egress is unrestricted.** Agents can send anything they read anywhere. Hermes checks GitHub for updates.
+- **Egress is unrestricted.** Agents can send anything they read anywhere.
 - **Disabled adapters are not a security boundary.** Disabling hides the type from agent creation; its code still
   ships in the package, and existing agents keep the type.
 - **Per-agent `adapterConfig` can bypass the Nix pin.** `command`, `agentCommand` and `env` are editable in the UI
@@ -69,8 +69,6 @@ Hardening protects the **host** from the unit. It does nothing between agents in
 
 ## Narrower guards
 
-- **`HERMES_WRITE_SAFE_ROOT`** is opt-in via `environment`. It confines Hermes' `write_file` and `patch` tools
-  only; the terminal tool can still write anywhere the unit can. See [Hermes](hermes.md).
 - **Only the `local` environment driver is supported.** Non-local drivers (ssh, sandbox, plugin) are unsupported,
   and the bwrap `workspace_run` option is hidden on NixOS.
 

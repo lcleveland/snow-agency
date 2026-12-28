@@ -20,7 +20,7 @@ Set `auth.secretFile` / `auth.agentJwtSecretFile` to keep them outside it.
 - **Built-in backup** stays at upstream defaults: on, hourly, 7 days kept, in
   `instances/default/data/backups/`. Disable with `environment.PAPERCLIP_DB_BACKUP_ENABLED = "false"`.
 - **GC old store paths** after upgrades (`nix-collect-garbage --delete-older-than 14d`); each upgrade adds a full
-  `node_modules` and possibly a new Hermes closure.
+  `node_modules`.
 
 ## Database
 

@@ -1,6 +1,6 @@
 # Each case: config = module config merged over a base with enable = true; check = config -> [ result ].
 # Expected values are literals from docs/spec.md, not recomputed from the module.
-{ lib, is, eq, asserts, clean, warns, hermesMinimal, hermesWithPatchelf }:
+{ lib, is, eq, asserts, clean, warns }:
 let
   svc = c: c.systemd.services.paperclip;
   adm = c: c.systemd.services.paperclip-admin;
@@ -42,7 +42,6 @@ in
       (eq "env" {
         HOME = "/var/lib/paperclip";
         PAPERCLIP_HOME = "/var/lib/paperclip";
-        HERMES_HOME = "/var/lib/paperclip/.hermes";
         PAPERCLIP_INSTANCE_ID = "default";
         PAPERCLIP_DEPLOYMENT_MODE = "authenticated";
         PAPERCLIP_DEPLOYMENT_EXPOSURE = "private";
@@ -377,7 +376,7 @@ in
       (eq "no engine overrides" [ ] (lib.filter (k: (env c) ? ${k}) [ "CLAUDE_CODE_EXECUTABLE" "CODEX_PATH" "PAPERCLIP_RUNNER_BINARY" ]))
       (eq "no unsupported toggles" [ ] (lib.filter (k: c.services.paperclip.adapters ? ${k}) [ "paperclip_runner" "copilot" "copilot_local" "acpx_local" ]))
       (eq "no package on no-CLI types" [ ] (lib.filter (k: c.services.paperclip.adapters.${k} ? package)
-        [ "cursor_cloud" "hermes_gateway" "openclaw_gateway" "process" "http" ]))
+        [ "cursor_cloud" "openclaw_gateway" "process" "http" ]))
       (eq "package defaults" {
         codex_local = "codex"; gemini_local = "gemini-cli";
         opencode_local = "opencode"; pi_local = "pi-coding-agent";
@@ -391,13 +390,13 @@ in
       nixpkgs.config = lib.mkForce { allowUnfreePredicate = p: lib.elem (lib.getName p) [ "paperclip" "claude-code" "cursor-cli" ]; };
       services.paperclip.adapters = {
         claude_local.enable = true; codex_local.enable = true; gemini_local.enable = true;
-        cursor.enable = true; process.enable = true; hermes_gateway.enable = true;
+        cursor.enable = true; process.enable = true; openclaw_gateway.enable = true;
       };
     };
     check = c: [
       (clean c)
       (eq "adapters file" (map (t: { adapterType = t; enabled = true; })
-        [ "claude_local" "codex_local" "cursor" "gemini_local" "hermes_gateway" "process" ])
+        [ "claude_local" "codex_local" "cursor" "gemini_local" "openclaw_gateway" "process" ])
         (lib.sort (a: b: a.adapterType < b.adapterType) (builtins.fromJSON (adaptersJson c))))
       (is "CLIs on PATH" (lib.all (n: lib.any (p: lib.getName p == n) (svc c).path) [ "claude-code" "codex" "gemini-cli" ]))
       (is "node still on PATH" (lib.any (p: lib.getName p == "nodejs") (svc c).path))
@@ -414,28 +413,38 @@ in
     config = { pkgs, ... }: { services.paperclip.adapters.kimi_local = { enable = true; package = pkgs.hello; }; };
     check = c: [ (clean c) (is "operator package on PATH" (lib.any (p: lib.getName p == "hello") (svc c).path)) ];
   };
-  # Hermes
-  hermesLocal = {
-    config.services.paperclip.adapters.hermes_local.enable = true;
+  # OpenCode on Ollama (#30)
+  opencodeOllama = {
+    config.services = { paperclip.adapters.opencode_local.enable = true; ollama.enable = true; };
     check = c: [
       (clean c)
-      # patchelf in our nixpkgs is not 0.19.2, so the default is minimal rebuilt with a no-op patchelf patch
-      (eq "hermes_local default package is a hermes minimal" (lib.getName hermesMinimal) (lib.getName c.services.paperclip.adapters.hermes_local.package))
-      (is "hermes_local default package is not upstream minimal" (hermesMinimal.drvPath != c.services.paperclip.adapters.hermes_local.package.drvPath))
-      (is "hermes package on PATH" (lib.elem c.services.paperclip.adapters.hermes_local.package.drvPath (map (p: p.drvPath) (svc c).path)))
-      (eq "HERMES_HOME" "/var/lib/paperclip/.hermes" (env c).HERMES_HOME)
-      (eq "ollama untouched" false c.services.ollama.enable)
-      (eq "adapters file" [ { adapterType = "hermes_local"; enabled = true; } ] (builtins.fromJSON (adaptersJson c)))
+      (eq "OPENCODE_CONFIG_CONTENT" {
+        provider.ollama = { npm = "@ai-sdk/openai-compatible"; name = "Ollama"; options.baseURL = "http://127.0.0.1:11434/v1"; };
+      } (builtins.fromJSON (env c).OPENCODE_CONFIG_CONTENT))
     ];
   };
-  # Upstream's patchelf patch only applies to 0.19.2; every other version gets the no-op override (#24).
-  hermesPatchelfGate = {
-    config = { };
-    check = _: [
-      (is "patchelf 0.15.2: override" ((hermesWithPatchelf "0.15.2").drvPath != hermesMinimal.drvPath))
-      (eq "patchelf 0.19.2: upstream minimal" hermesMinimal.drvPath (hermesWithPatchelf "0.19.2").drvPath)
-      (is "patchelf 0.19.3: override" ((hermesWithPatchelf "0.19.3").drvPath != hermesMinimal.drvPath))
-    ];
+  opencodeOllamaWildcardHost = {
+    config.services = { paperclip.adapters.opencode_local.enable = true; ollama = { enable = true; host = "0.0.0.0"; port = 11111; }; };
+    check = c: [ (eq "baseURL" "http://127.0.0.1:11111/v1" (builtins.fromJSON (env c).OPENCODE_CONFIG_CONTENT).provider.ollama.options.baseURL) ];
+  };
+  opencodeOllamaCustomHost = {
+    config.services = { paperclip.adapters.opencode_local.enable = true; ollama = { enable = true; host = "10.0.0.5"; }; };
+    check = c: [ (eq "baseURL" "http://10.0.0.5:11434/v1" (builtins.fromJSON (env c).OPENCODE_CONFIG_CONTENT).provider.ollama.options.baseURL) ];
+  };
+  opencodeWithoutOllama = {
+    config.services.paperclip.adapters.opencode_local.enable = true;
+    check = c: [ (is "no OPENCODE_CONFIG_CONTENT" (!(env c) ? OPENCODE_CONFIG_CONTENT)) ];
+  };
+  ollamaWithoutOpencode = {
+    config.services.ollama.enable = true;
+    check = c: [ (is "no OPENCODE_CONFIG_CONTENT" (!(env c) ? OPENCODE_CONFIG_CONTENT)) ];
+  };
+  opencodeOllamaOverride = {
+    config.services = {
+      paperclip.adapters.opencode_local.enable = true; ollama.enable = true;
+      paperclip.environment.OPENCODE_CONFIG_CONTENT = "{}";
+    };
+    check = c: [ (clean c) (eq "user wins" "{}" (env c).OPENCODE_CONFIG_CONTENT) ];
   };
   # Docs examples (README.md, docs/*.md): evaluated verbatim from the markdown.
   docMinimal = {
@@ -471,24 +480,13 @@ in
     config = docModule ../docs/adapters.md "adapter-override";
     check = c: [ (clean c) (is "kimi package on PATH" (lib.any (p: lib.getName p == "hello") (svc c).path)) ];
   };
-  docOllama = {
-    config = docModule ../docs/hermes.md "ollama";
+  docOpencodeOllama = {
+    config = docModule ../docs/adapters.md "opencode-ollama";
     check = c: [
       (clean c)
       (eq "ollama on" true c.services.ollama.enable)
-      (eq "ctx" "65536" c.systemd.services.ollama.environment.OLLAMA_CONTEXT_LENGTH)
+      (is "config set" ((env c) ? OPENCODE_CONFIG_CONTENT))
       (is "builds" (drvPaths c != [ ] && c.systemd.services.ollama.serviceConfig.ExecStart != ""))
-    ];
-  };
-  docHermesEnv = {
-    config = docModule ../docs/hermes.md "hermes-env";
-    check = c: [ (clean c) (eq "safe root" "/var/lib/paperclip/instances/default/workspaces" (env c).HERMES_WRITE_SAFE_ROOT) ];
-  };
-  docHermesJson = {
-    config = { };
-    check = _: let j = builtins.fromJSON (docBlock ../docs/hermes.md "hermes-local-json"); in [
-      (eq "quiet" true j.quiet)
-      (eq "base url matches" (lib.last j.extraArgs) j.env.OPENAI_BASE_URL)
     ];
   };
   docExternalDb = {

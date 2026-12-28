@@ -7,12 +7,11 @@ system service in `authenticated` mode (default; the admin account is created fo
 off-by-default toggles for each supported agent adapter.
 
 - **Platform:** `x86_64-linux` only.
-- **No binary cache.** Every consumer builds the `node_modules` fixed-output derivation from the npm registry,
-  and most Hermes paths build locally too.
+- **No binary cache.** Every consumer builds the `node_modules` fixed-output derivation from the npm registry.
 - **Read [the trust model](docs/trust-model.md) before enabling any adapter.** Every agent can read every secret
   on the instance.
 
-More docs: [adapters](docs/adapters.md), [Hermes](docs/hermes.md), [operations](docs/operations.md).
+More docs: [adapters](docs/adapters.md) (incl. [local models via Ollama](docs/adapters.md#local-models-ollama)), [operations](docs/operations.md).
 
 ## Install
 
@@ -43,25 +42,6 @@ proprietary Claude Agent SDK); `claude-code` and `cursor-cli` are unfree too if 
     builtins.elem (lib.getName pkg) [ "paperclip" "claude-code" "cursor-cli" ];
 }
 ```
-
-### Following `hermes-agent`
-
-The flake pins `hermes-agent` to a release tag, with `inputs.nixpkgs.follows = "nixpkgs"`. You may follow your own:
-
-```nix
-inputs = {
-  hermes-agent.url = "github:NousResearch/hermes-agent/v1.1.1"; # a release tag >= v2026.7.1
-  hermes-agent.inputs.nixpkgs.follows = "nixpkgs";
-  snow-agency.inputs.hermes-agent.follows = "hermes-agent";
-};
-```
-
-- **Minimum tag: `v2026.7.1`**, the first release with `packages.<system>.minimal`. Older tags have no
-  `minimal`, so enabling `hermes_local` fails to evaluate. Use release tags only.
-- Calendar tags `v2026.*` are **older** than `v0.21.6` … `v1.1.1`, even though they sort higher.
-- `hermes --version` prints `v0.0.0`; check the tag in your `flake.lock`, not the binary.
-- Hermes `minimal` is built with a narrow `patchelf` override unless nixpkgs' `patchelf` is exactly 0.19.2
-  (upstream applies a patch that only fits 0.19.2: newer versions already contain it, older ones reject it). Closure size is about 1.7 GiB.
 
 ## Examples
 
@@ -155,6 +135,6 @@ wrong. To fix it:
 - Reverse proxy, TLS and firewall rules. Exposure is the operator's job; the module opens no ports.
 - NixOS VM tests, aarch64-linux, non-NixOS installs (Docker, nix-darwin, home-manager).
 - Per-agent Unix users, Paperclip's sandbox driver, egress allowlisting (see the [trust model](docs/trust-model.md)).
-- A module-written Hermes `config.yaml`; managing `services.ollama`; wrapping upstream `services.hermes-agent`.
+- Managing `services.ollama` beyond pointing OpenCode at it.
 - Packaging grok or kimi; copilot, `paperclip_runner` and non-local environment drivers.
 - A scheduled update job. Maintainers bump with `./update.sh <version>`.

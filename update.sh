@@ -57,9 +57,4 @@ echo "claude-code: nixpkgs $(nixver claude-code)"
 find "$nm" -path '*/@openai/codex/package.json' -exec jq -r '"codex: bundled \(.version) (\(input_filename))"' {} + | sed "s|$nm/||"
 echo "codex: nixpkgs $(nixver codex)"
 
-# 7. The pinned Hermes must support the ephemeral system prompt.
-hermes=$(nix flake archive --json | jq -r '.inputs["hermes-agent"].path')
-grep -rqF HERMES_EPHEMERAL_SYSTEM_PROMPT "$hermes" ||
-  { echo "pinned hermes-agent lacks HERMES_EPHEMERAL_SYSTEM_PROMPT; bump its tag in flake.nix" >&2; exit 1; }
-echo "hermes-agent: HERMES_EPHEMERAL_SYSTEM_PROMPT present"
-echo "Done. Paperclip bumps usually need a hermes-agent tag bump too."
+echo "Done."

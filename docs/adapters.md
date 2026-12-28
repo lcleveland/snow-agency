@@ -11,11 +11,10 @@ enabled is disabled, and the UI cannot re-enable it (`403 settings_operator_mana
 | `gemini_local` | `pkgs.gemini-cli` | ACP (`gemini --acp`) | lags upstream |
 | `kimi_local` | `null` | ACP (`kimi acp`) | bring your own `package` |
 | `grok_local` | `null` | CLI | bring your own `package` |
-| `opencode_local` | `pkgs.opencode` | CLI | nixpkgs 2.x; Paperclip qualifies 1.18.x |
+| `opencode_local` | `pkgs.opencode` | CLI | nixpkgs 2.x; Paperclip qualifies 1.18.x; [local models](#local-models-ollama) |
 | `pi_local` | `pkgs.pi-coding-agent` | CLI | |
 | `cursor` | `pkgs.cursor-cli` (unfree), wrapped to add `bin/agent` | CLI | adapter runs `agent`; nixpkgs ships `cursor-agent` |
-| `hermes_local` | hermes-agent `minimal` (flake input) | CLI | see [Hermes](hermes.md) |
-| `cursor_cloud`, `hermes_gateway`, `openclaw_gateway`, `process`, `http` | no `package` option | n/a | enable only allows the type |
+| `cursor_cloud`, `openclaw_gateway`, `process`, `http` | no `package` option | n/a | enable only allows the type |
 
 Unfree: `claude-code` and `cursor-cli` need your `allowUnfreePredicate` (see the [README](../README.md#install)).
 
@@ -39,6 +38,27 @@ nixpkgs often lags the CLIs Paperclip expects. Override per adapter:
 - **opencode:** nixpkgs ships 2.x; Paperclip is qualified on 1.18.x. Pin an older build if runs misbehave.
 - **claude:** the Claude Agent SDK bundled in Paperclip targets Claude Code 2.1.257; see the model gate below.
 
+## Local models (Ollama)
+
+Enable OpenCode and Ollama; nothing else to configure:
+
+<!-- eval: opencode-ollama -->
+```nix
+{
+  services.ollama.enable = true;
+  services.paperclip.adapters.opencode_local.enable = true;
+}
+```
+
+The module then sets `OPENCODE_CONFIG_CONTENT` on the unit, pointing OpenCode at Ollama's `/v1` endpoint
+(`services.ollama.host`/`port`; a wildcard host becomes `127.0.0.1`). In **Add Agent → OpenCode**, pick an
+`ollama/<model>` entry from the model dropdown. Models you `ollama pull` later show up too; the adapter caches
+discovery briefly. To use your own OpenCode provider config instead, set
+`services.paperclip.environment.OPENCODE_CONFIG_CONTENT`.
+
+Ollama serves its default context (observed 32K) regardless of the model's maximum. If agents lose track of long
+tasks, raise it with `services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH = "65536";`.
+
 ## Engines: ACP default, `cli` fallback
 
 claude and codex run through ACP by default. The ACP shims run the `claude` / `codex` from the unit `PATH`, so
@@ -61,7 +81,6 @@ Provider keys go in `environmentFiles` (every agent sees them; per-adapter files
 | grok | device login from the UI (`--device-auth`) |
 | gemini, cursor | **API key preferred**; else one-time `sudo -u paperclip -H <cli> login` |
 | kimi | one-time `sudo -u paperclip -H kimi login` |
-| hermes | API key; OAuth providers need a one-time device login (see [Hermes](hermes.md)) |
 
 ## grok and kimi
 
