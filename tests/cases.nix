@@ -431,6 +431,10 @@ in
     config.services = { paperclip.adapters.opencode_local.enable = true; ollama = { enable = true; host = "10.0.0.5"; }; };
     check = c: [ (eq "baseURL" "http://10.0.0.5:11434/v1" (builtins.fromJSON (env c).OPENCODE_CONFIG_CONTENT).provider.ollama.options.baseURL) ];
   };
+  opencodeOllamaIpv6Host = {
+    config.services = { paperclip.adapters.opencode_local.enable = true; ollama = { enable = true; host = "::1"; }; };
+    check = c: [ (eq "baseURL" "http://[::1]:11434/v1" (builtins.fromJSON (env c).OPENCODE_CONFIG_CONTENT).provider.ollama.options.baseURL) ];
+  };
   opencodeWithoutOllama = {
     config.services.paperclip.adapters.opencode_local.enable = true;
     check = c: [ (is "no OPENCODE_CONFIG_CONTENT" (!(env c) ? OPENCODE_CONFIG_CONTENT)) ];

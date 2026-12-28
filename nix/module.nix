@@ -5,7 +5,8 @@ let
   pg = config.services.postgresql;
   stateDir = "/var/lib/paperclip";
   ollama = config.services.ollama;
-  ollamaHost = if lib.elem ollama.host [ "" "0.0.0.0" "::" "[::]" ] then "127.0.0.1" else ollama.host;
+  ollamaHost = if lib.elem ollama.host [ "" "0.0.0.0" "::" "[::]" ] then "127.0.0.1"
+    else if lib.hasInfix ":" ollama.host && !lib.hasPrefix "[" ollama.host then "[${ollama.host}]" else ollama.host;
   secretsDir = "${stateDir}/instances/default/secrets";
 
   # Same sets as the server's network-bind.js at the pinned version.
