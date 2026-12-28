@@ -38,7 +38,7 @@ Repo layout: `flake.nix`, `nix/package.nix`, `nix/package.json`, `nix/package-lo
 Inputs:
 
 - `nixpkgs`: `github:NixOS/nixpkgs/nixos-unstable` (needs node ≥ 24.11). It only affects this flake's own `packages`; consumers follow their own. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
-- `hermes-agent` = `github:NousResearch/hermes-agent/<release tag>` with `inputs.nixpkgs.follows = "nixpkgs"`. Pinned to release tags only.
+- `hermes-agent` = `github:NousResearch/hermes-agent/<release tag>` with `inputs.nixpkgs.follows = "nixpkgs"` (kept). Pinned to release tags only. Minimum tag: `v2026.7.1`, the first with `packages.<system>.minimal`. Calendar tags `v2026.*` predate `v0.21.6`…`v1.1.1` despite sorting higher. ([Hermes integration (#18)](https://github.com/lcleveland/snow-agency/issues/18))
 
 Outputs (nothing else; no devShell, checks or formatter for the MVP):
 
@@ -46,7 +46,7 @@ Outputs (nothing else; no devShell, checks or formatter for the MVP):
 |---|---|
 | `packages.x86_64-linux.paperclip`, `.default` | `nix/package.nix`, built from nixpkgs imported with `config.allowUnfreePredicate = p: lib.getName p == "paperclip"` so `nix build` and `nix flake check` work |
 | `overlays.default` | `final: _: { paperclip = final.callPackage ./nix/package.nix {}; }` |
-| `nixosModules.paperclip`, `.default` | `nix/module.nix` |
+| `nixosModules.paperclip`, `.default` | `nix/module.nix`, applied with the patchelf-fixed Hermes `minimal` (see [Hermes](#hermes)) |
 
 Consumption rules:
 
@@ -236,7 +236,7 @@ The module always writes `PAPERCLIP_ADAPTERS_FILE`, a JSON array of `{"adapterTy
 | `opencode_local` | `pkgs.opencode` | CLI | nixpkgs 2.x vs Paperclip-qualified 1.18.x; override if needed |
 | `pi_local` | `pkgs.pi-coding-agent` | CLI | |
 | `cursor` | nixpkgs `cursor-cli` (unfree) wrapped to expose `bin/agent` | CLI | adapter default command is `agent`; nixpkgs ships `cursor-agent` |
-| `hermes_local` | `inputs.hermes-agent.packages.x86_64-linux.minimal` | CLI | see [Hermes](#hermes) |
+| `hermes_local` | `inputs.hermes-agent.packages.x86_64-linux.minimal` (patchelf-fixed, see [Hermes](#hermes)) | CLI | see [Hermes](#hermes) |
 | `cursor_cloud`, `hermes_gateway`, `openclaw_gateway`, `process`, `http` | (no `package` option) | n/a | enable only adds the type to the list |
 
 Rules:
@@ -253,12 +253,13 @@ Rules:
 
 Sources: [Hermes wiring (#7)](https://github.com/lcleveland/snow-agency/issues/7), [Hermes local (#9)](https://github.com/lcleveland/snow-agency/issues/9), [Flake (#11)](https://github.com/lcleveland/snow-agency/issues/11), [Isolation (#10)](https://github.com/lcleveland/snow-agency/issues/10).
 
-- Package: flake input `hermes-agent`, package `minimal` (not `default`, which is "full"), pinned by release tag, `inputs.nixpkgs.follows`. No self-packaging, no cache. The minimum tag must support `HERMES_EPHEMERAL_SYSTEM_PROMPT`; the docs state it. An override below the minimum fails only at run time.
+- Package: flake input `hermes-agent`, package `minimal` (not `default`, which is "full"), pinned by release tag, `inputs.nixpkgs.follows`. No self-packaging, no cache, except one narrow override: while patchelf ≥ 0.19.3, `minimal` is built with Hermes's `pmPackages` rebuilt using a no-op patchelf patch (upstream `nix/pm-packages.nix` applies a patch already in patchelf 0.19.3, so the build fails); below that, upstream `minimal` unchanged. Dropped once upstream gates the patch on patchelf version. The minimum tag is `v2026.7.1` (first with `packages.<system>.minimal`; `HERMES_EPHEMERAL_SYSTEM_PROMPT` is present since `v2026.3.12`); the docs state it. `hermes --version` reports `v0.0.0`, so don't rely on it. An override below the minimum fails only at run time. ([Hermes integration (#18)](https://github.com/lcleveland/snow-agency/issues/18))
 - `hermes_local` enable puts `hermes` on the unit `PATH`. The adapter's default command is the bare name. `hermesCommand` is a per-agent override only; the module does not default it.
 - State: `HOME=/var/lib/paperclip`, `HERMES_HOME=/var/lib/paperclip/.hermes`, one home for all agents. They must match (`detect-model.js` reads `homedir()/.hermes/config.yaml`). Per-agent `HERMES_HOME` is documented as advanced only. Never share upstream `services.hermes-agent`'s state dir.
 - The module writes no `config.yaml`.
 - Provider keys come from `environmentFiles`; model and provider are per-agent adapterConfig.
 - `services.ollama` is not touched by the module.
+- Without a TTY, Hermes refuses to run until a provider is configured (`_first_run_setup_guard`). With the module's config-less `HERMES_HOME`, set `OPENAI_BASE_URL` (same URL as `--base-url`): preferably per-agent `adapterConfig.env.OPENAI_BASE_URL` next to `extraArgs`, or service-wide via `environment`/`environmentFiles`. It only satisfies the check; `extraArgs` still select the endpoint. The module sets nothing. ([Hermes integration (#18)](https://github.com/lcleveland/snow-agency/issues/18))
 - `hermes_gateway`: URL plus key pointer only (see [Module options](#module-options)). Docs point to upstream `services.hermes-agent`; we don't wrap it.
 
 Local endpoint, per-agent adapterConfig (keyless Ollama):
@@ -266,9 +267,13 @@ Local endpoint, per-agent adapterConfig (keyless Ollama):
 ```json
 {
   "model": "qwen3.6:35b",
-  "extraArgs": ["--provider", "custom", "--base-url", "http://127.0.0.1:11434/v1"]
+  "extraArgs": ["--provider", "custom", "--base-url", "http://127.0.0.1:11434/v1"],
+  "quiet": true,
+  "env": { "OPENAI_BASE_URL": "http://127.0.0.1:11434/v1" }
 }
 ```
+
+- `quiet` is required: without `-Q` Hermes prints `Session: …`, which the adapter's session regex doesn't match, so `--resume` never works. ([Hermes integration (#18)](https://github.com/lcleveland/snow-agency/issues/18))
 
 - The adapterConfig `provider` field cannot select `custom` (allowlist drops it silently). `extraArgs` comes last; the last `--provider` wins.
 - Env alternative: `extraArgs: ["--provider","custom"]` + `env.CUSTOM_BASE_URL`. `OPENAI_BASE_URL` alone does not select the endpoint.
@@ -406,8 +411,8 @@ Run on a real x86_64 NixOS host with the module enabled, `local_trusted`, local 
 4. **systemd-notify readiness.** `time systemctl restart paperclip` returns only once ready; then `/api/health` → 200 immediately; `systemctl show paperclip -p Type,ActiveState,SubState` → `notify active running`; `journalctl -u paperclip -b | grep -i 'notification'` shows no rejected-PID messages.
 5. **Peer-auth socket URL.** With `DATABASE_URL=postgres:///paperclip`, `PGHOST=/run/postgresql` and `PGUSER=paperclip`, step 3 passes.
 6. **Fresh DB, all migrations.** On a fresh role-owned DB (PG 15, the asserted floor): first start applies all migrations; `sudo -u postgres psql paperclip -c '\dx'` lists `pg_trgm` and `fuzzystrmatch`.
-7. **`hermes chat -q` without a TTY.** `systemd-run --wait --pipe -p User=paperclip -p Environment=HOME=/var/lib/paperclip -p Environment=HERMES_HOME=/var/lib/paperclip/.hermes <hermes> chat -q 'reply ok' -m <model> --provider custom --base-url http://127.0.0.1:11434/v1 </dev/null` exits 0.
-8. **Hermes `minimal` closure size.** `nix path-info -Sh <hermes store path from the unit PATH>`; record it in the README.
+7. **`hermes chat -q` without a TTY.** `systemd-run --wait --pipe -p User=paperclip -p Environment=HOME=/var/lib/paperclip -p Environment=HERMES_HOME=/var/lib/paperclip/.hermes -p Environment=OPENAI_BASE_URL=http://127.0.0.1:11434/v1 <hermes> chat -q 'reply ok' -m <model> --provider custom --base-url http://127.0.0.1:11434/v1 </dev/null` exits 0.
+8. **Hermes `minimal` closure size.** `nix path-info -Sh <hermes store path from the unit PATH>`; record it in the README. Measured for v1.1.1 (patchelf-fixed): 1.7 GiB. ([Hermes integration (#18)](https://github.com/lcleveland/snow-agency/issues/18))
 9. **hermes_local end to end on a local model.** Create a `hermes_local` agent with the [local endpoint adapterConfig](#hermes) and a ≥ 64K-context tool-capable model; assign a task needing a tool call (write a file in its workspace). Pass when:
    - the task completes and the file exists;
    - `ollama ps` CONTEXT shows the expected size (record whether it is Hermes' `options.num_ctx` or `OLLAMA_CONTEXT_LENGTH`) with no memory blowup;

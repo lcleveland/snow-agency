@@ -319,8 +319,10 @@ in
     config.services.paperclip.adapters.hermes_local.enable = true;
     check = c: [
       (clean c)
-      (eq "hermes_local default package is hermes-agent minimal" hermesMinimal.drvPath c.services.paperclip.adapters.hermes_local.package.drvPath)
-      (is "hermes minimal on PATH" (lib.elem hermesMinimal.drvPath (map (p: p.drvPath) (svc c).path)))
+      # patchelf in our nixpkgs is >= 0.19.3, so the default is minimal rebuilt with a no-op patchelf patch
+      (eq "hermes_local default package is a hermes minimal" (lib.getName hermesMinimal) (lib.getName c.services.paperclip.adapters.hermes_local.package))
+      (is "hermes_local default package is not upstream minimal" (hermesMinimal.drvPath != c.services.paperclip.adapters.hermes_local.package.drvPath))
+      (is "hermes package on PATH" (lib.elem c.services.paperclip.adapters.hermes_local.package.drvPath (map (p: p.drvPath) (svc c).path)))
       (eq "HERMES_HOME" "/var/lib/paperclip/.hermes" (env c).HERMES_HOME)
       (eq "ollama untouched" false c.services.ollama.enable)
       (eq "adapters file" [ { adapterType = "hermes_local"; enabled = true; } ] (builtins.fromJSON (adaptersJson c)))
