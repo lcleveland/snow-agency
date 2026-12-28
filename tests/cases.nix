@@ -466,7 +466,17 @@ in
   };
   opencodeWithoutOllama = {
     config.services.paperclip.adapters.opencode_local.enable = true;
-    check = c: [ (is "no OPENCODE_CONFIG_CONTENT" (!(env c) ? OPENCODE_CONFIG_CONTENT)) ];
+    check = c: [
+      (is "no OPENCODE_CONFIG_CONTENT" (!(env c) ? OPENCODE_CONFIG_CONTENT))
+      (is "plain opencode on PATH" (lib.any (p: lib.getName p == "opencode") (svc c).path))
+    ];
+  };
+  opencodeOllamaLimits = {
+    config.services = { paperclip.adapters.opencode_local.enable = true; ollama = { enable = true; environmentVariables.OLLAMA_CONTEXT_LENGTH = "65536"; }; };
+    check = c: let w = lib.findFirst (p: lib.getName p == "opencode-ollama-limits") null (svc c).path; in [
+      (is "limits wrapper on PATH, real opencode not" (w != null && !lib.any (p: lib.getName p == "opencode") (svc c).path))
+      (is "wrapper gets URL and default context" (w != null && lib.hasInfix "http://127.0.0.1:11434" w.text && lib.hasInfix "65536" w.text))
+    ];
   };
   ollamaWithoutOpencode = {
     config.services.ollama.enable = true;

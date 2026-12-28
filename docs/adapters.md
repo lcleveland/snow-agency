@@ -73,6 +73,14 @@ Ollama serves its default context (observed 32K) regardless of the model's maxim
 tasks, raise it with `services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH = "65536";`. With that set, `ollama ps`
 reports `CONTEXT 65536` (#21).
 
+OpenCode sizes its window from the model's native maximum (from `/api/show`, often 256K to 1M), not from what Ollama
+serves. If it did that, OpenCode would never compact, and a long run would fill Ollama's window and fail with
+`output-limit` ("Response still truncated after two output token limit continuations"). So the module puts a wrapper
+named `opencode` on the unit `PATH`. Each time it runs, it sets `limit.context` on every pulled model to the context
+Ollama serves: the loaded runner's (`/api/ps`), else the model's `num_ctx`, else `OLLAMA_CONTEXT_LENGTH`. The value
+never exceeds the model's maximum. Set `OLLAMA_CONTEXT_LENGTH` so the value is known before a model loads. A
+`limit` you put in `OPENCODE_CONFIG_CONTENT` yourself takes precedence. If Ollama is down, OpenCode runs unchanged.
+
 ## Engines: ACP default, `cli` fallback
 
 claude and codex run through ACP by default. The ACP shims run the `claude` / `codex` from the unit `PATH`, so
