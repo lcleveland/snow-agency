@@ -1,0 +1,113 @@
+# Adapters
+
+Each adapter type is an off-by-default toggle, `services.paperclip.adapters.<type>.enable`. Enabling one adds it
+to the instance allowlist (`PAPERCLIP_ADAPTERS_FILE`) and puts its `package` on the unit `PATH`. Every type not
+enabled is disabled, and the UI cannot re-enable it (`403 settings_operator_managed`).
+
+| Toggle | Default `package` | Engine | Notes |
+|---|---|---|---|
+| `claude_local` | `pkgs.claude-code` (unfree) | ACP, `cli` fallback | |
+| `codex_local` | `pkgs.codex` | ACP, `cli` fallback | |
+| `gemini_local` | `pkgs.gemini-cli` | ACP (`gemini --acp`) | lags upstream |
+| `kimi_local` | `null` | ACP (`kimi acp`) | bring your own `package` |
+| `grok_local` | `null` | CLI | bring your own `package` |
+| `opencode_local` | `pkgs.opencode` | CLI | nixpkgs 2.x; Paperclip qualifies 1.18.x; [local models](#local-models-ollama) |
+| `pi_local` | `pkgs.pi-coding-agent` | CLI | |
+| `cursor` | `pkgs.cursor-cli` (unfree), wrapped to add `bin/agent` | CLI | adapter runs `agent`; nixpkgs ships `cursor-agent` |
+| `cursor_cloud`, `openclaw_gateway`, `process`, `http` | no `package` option | n/a | enable only allows the type |
+
+Unfree: `claude-code` and `cursor-cli` need your `allowUnfreePredicate` (see the [README](../README.md#install)).
+
+## Stale nixpkgs versions and `package` overrides
+
+nixpkgs often lags the CLIs Paperclip expects. Override per adapter:
+
+<!-- eval: adapter-override -->
+```nix
+{ pkgs, ... }:
+{
+  services.paperclip.adapters = {
+    gemini_local = { enable = true; package = pkgs.gemini-cli; }; # or your own newer build
+    kimi_local = { enable = true; package = pkgs.hello; };        # placeholder: your kimi CLI derivation
+  };
+}
+```
+
+- **gemini:** nixpkgs marks `gemini-cli` for removal and prints a deprecation warning (Google is replacing it
+  with Antigravity CLI). It still works for now; expect the package to change or disappear from nixpkgs.
+- **opencode:** nixpkgs ships 2.x; Paperclip is qualified on 1.18.x. Pin an older build if runs misbehave.
+- **claude:** the Claude Agent SDK bundled in Paperclip targets Claude Code 2.1.257; see the model gate below.
+
+## Local models (Ollama)
+
+Enable OpenCode and Ollama; nothing else to configure:
+
+<!-- eval: opencode-ollama -->
+```nix
+{
+  services.ollama.enable = true;
+  services.paperclip.adapters.opencode_local.enable = true;
+}
+```
+
+The module then sets `OPENCODE_CONFIG_CONTENT` on the unit, pointing OpenCode at Ollama's `/v1` endpoint
+(`services.ollama.host`/`port`; a wildcard host becomes `127.0.0.1`). In **Add Agent → OpenCode**, pick an
+`ollama/<model>` entry from the model dropdown. Models you `ollama pull` later show up too; the adapter caches
+discovery briefly. To use your own OpenCode provider config instead, set
+`services.paperclip.environment.OPENCODE_CONFIG_CONTENT`.
+
+No AI connection is needed. The package patches the UI so an OpenCode model outside the managed providers
+(`anthropic`, `openai`, `google`, `openrouter`, `xai`) hides the Connection field and saves without a binding;
+runs then use the unit environment ([#31](https://github.com/lcleveland/snow-agency/issues/31)). Any agent can
+therefore use the host's Ollama. Don't pick a "Local endpoint" connection for these models: it rewrites the model to
+`paperclip/<model>`, which the test rejects. After a rebuild, clear the site data in the browser, because `/assets`
+is cached as immutable under unchanged file names.
+
+The adapter was written for OpenCode 1.18, but the module ships the newest nixpkgs OpenCode (2.x). The package
+patches the adapter for 2.x: `run --standalone` replaces the removed `--dir` (the working directory comes from
+`cwd`/`PWD`), and a variant is sent as `--model provider/model#variant`. `--standalone` gives each run a private
+server instead of a shared per-user one that would keep the first run's config
+([#32](https://github.com/lcleveland/snow-agency/issues/32)).
+
+Ollama serves its default context (observed 32K) regardless of the model's maximum. If agents lose track of long
+tasks, raise it with `services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH = "65536";`.
+
+## Engines: ACP default, `cli` fallback
+
+claude and codex run through ACP by default. The ACP shims run the `claude` / `codex` from the unit `PATH`, so
+the Nix-pinned CLI is used either way. The module cannot change engines.
+
+- If an ACP run fails, set `"engine": "cli"` in that agent's adapterConfig.
+- **Newest models:** upstream rejects claude models newer than the SDK's bundled Claude Code 2.1.257 on ACP.
+  The package patches that check out, because the ACP shim runs the nixpkgs `claude`, not the bundled one
+  ([#29](https://github.com/lcleveland/snow-agency/issues/29)). If nixpkgs `claude` is older than a model needs,
+  the error comes from `claude` itself; override `adapters.claude_local.package` with a newer one.
+
+## Logins
+
+Provider keys go in `environmentFiles` (every agent sees them; per-adapter files add no isolation).
+
+| CLI | How |
+|---|---|
+| claude | API key, or `setup-token` from the UI |
+| codex | Paperclip per-agent secrets, or device login from the UI (`--device-auth`; lands in the agent's `CODEX_HOME`) |
+| grok | device login from the UI (`--device-auth`) |
+| gemini, cursor | **API key preferred**; else one-time `sudo -u paperclip -H <cli> login` |
+| kimi | one-time `sudo -u paperclip -H kimi login` |
+
+## grok and kimi
+
+Neither is packaged. Enabling them without a `package` fails evaluation. nixpkgs `grok-cli` (superagent-ai) is
+**not** xAI's Grok Build; do not use it as `grok_local.package`.
+
+## Unsupported
+
+- copilot: its platform binaries are not installed under `--ignore-scripts`.
+- `paperclip_runner`: a digest-pinned glibc runner lane that does not run on NixOS.
+- Non-local environment drivers (ssh, sandbox, plugin).
+- `acpx_local` is a retired tombstone upstream; there is no toggle.
+
+## Disabling a type
+
+Disabling only hides the type from agent creation. Existing agents keep the type, but its CLI leaves the unit
+`PATH`. **Reassign those agents to another adapter first**, then disable.
