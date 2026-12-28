@@ -71,8 +71,9 @@ OPENAI_BASE_URL=https://llm.example.com/v1
 **Model requirements:** OpenAI-style `tool_calls`, and at least 64,000 tokens of context (Hermes refuses to start
 below that). vLLM and llama.cpp need their tool-parser flags.
 
-**Context size (Ollama):** Hermes sends `options.num_ctx` from `/api/show` (the Modelfile `num_ctx`, else the GGUF
-maximum, which can exhaust memory). Pin 64K with a derived model:
+**Context size (Ollama):** Hermes computes `num_ctx` but sends it as `options` to Ollama's OpenAI-compatible `/v1`
+endpoint, which ignores it. Ollama then serves its own default (observed: 32K), below Hermes's 64K floor. Raise it
+with `OLLAMA_CONTEXT_LENGTH` (example below; affects every model) or pin one model with a derived model:
 
 ```sh
 printf 'FROM qwen3.6:35b\nPARAMETER num_ctx 65536\n' > Modelfile

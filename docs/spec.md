@@ -284,7 +284,7 @@ Local endpoint, per-agent adapterConfig (keyless Ollama):
 - Env alternative: `extraArgs: ["--provider","custom"]` + `env.CUSTOM_BASE_URL`. `OPENAI_BASE_URL` alone does not select the endpoint.
 - Keyless endpoints need no key (Hermes uses `no-key-required`). Keyed endpoint: `OPENAI_API_KEY` plus `OPENAI_BASE_URL` exactly equal to the endpoint URL, in an environment file. Never `--api-key` (visible in argv).
 - Model needs OpenAI-style `tool_calls` and ≥ 64,000 tokens of context (Hermes raises at startup below that). vLLM/llama.cpp need tool-parser flags.
-- Ollama: Hermes sends `options.num_ctx` from `/api/show` (Modelfile `num_ctx`, else the GGUF max). Pin 64K with a derived model (`PARAMETER num_ctx 65536`, `ollama create <name>-64k`).
+- Ollama: Hermes sends `options.num_ctx` (from `/api/show`) to `/v1`, which ignores it; Ollama serves its default (observed 32K, below Hermes's 64K floor). Raise it with `OLLAMA_CONTEXT_LENGTH` or a derived model (`PARAMETER num_ctx 65536`, `ollama create <name>-64k`). ([#28](https://github.com/lcleveland/snow-agency/issues/28))
 
 Docs example (not module code):
 
@@ -430,7 +430,7 @@ Run on a real x86_64 NixOS host with the module enabled, default `authenticated`
 8. **Hermes `minimal` closure size.** `nix path-info -Sh <hermes store path from the unit PATH>`; record it in the README. Measured for v1.1.1 (patchelf-fixed): 1.7 GiB. ([Hermes integration (#18)](https://github.com/lcleveland/snow-agency/issues/18))
 9. **hermes_local end to end on a local model.** Create a `hermes_local` agent with the [local endpoint adapterConfig](#hermes) and a ≥ 64K-context tool-capable model; assign a task needing a tool call (write a file in its workspace). Pass when:
    - the task completes and the file exists;
-   - `ollama ps` CONTEXT shows the expected size (record whether it is Hermes' `options.num_ctx` or `OLLAMA_CONTEXT_LENGTH`) with no memory blowup;
+   - `ollama ps` CONTEXT shows the expected size (from `OLLAMA_CONTEXT_LENGTH` or a derived model; Hermes' `options.num_ctx` is ignored on `/v1`) with no memory blowup;
    - the run log has no OpenRouter fallback and no "No LLM provider configured";
    - first-turn latency fits within `timeoutSec`.
 10. **ACP vs CLI skew, claude and codex.** For each, run a task with the default ACP engine and again with `engine: "cli"`. During each run: `readlink /proc/$(pgrep -n -x claude)/exe` (resp. `codex`) is the nixpkgs store path. Both lanes complete.
