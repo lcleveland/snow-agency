@@ -70,7 +70,8 @@ server instead of a shared per-user one that would keep the first run's config
 ([#32](https://github.com/lcleveland/snow-agency/issues/32)).
 
 Ollama serves its default context (observed 32K) regardless of the model's maximum. If agents lose track of long
-tasks, raise it with `services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH = "65536";`.
+tasks, raise it with `services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH = "65536";`. With that set, `ollama ps`
+reports `CONTEXT 65536` (#21).
 
 ## Engines: ACP default, `cli` fallback
 
@@ -82,6 +83,8 @@ the Nix-pinned CLI is used either way. The module cannot change engines.
   The package patches that check out, because the ACP shim runs the nixpkgs `claude`, not the bundled one
   ([#29](https://github.com/lcleveland/snow-agency/issues/29)). If nixpkgs `claude` is older than a model needs,
   the error comes from `claude` itself; override `adapters.claude_local.package` with a newer one.
+- **Tested** ([#21](https://github.com/lcleveland/snow-agency/issues/21)): claude-code 2.1.347 with `claude-opus-5-5`
+  on ACP and `cli`. codex and gemini are not tested on a real host.
 
 ## Logins
 
