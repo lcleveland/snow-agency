@@ -12,7 +12,7 @@ Every agent runs as the system user `paperclip`, in the same unit, with the same
 - read every provider key in `environmentFiles` and every credential the unit loads (`BETTER_AUTH_SECRET`,
   `PAPERCLIP_AGENT_JWT_SECRET`, `DATABASE_URL`), so it can mint agent tokens and forge sessions;
 - read and write every other agent's workspace and CLI login;
-- use every site session in the headless browser profile, when `browser.enable` is on;
+- use every site session in the headless browser when `browser.enable` is on, whether or not the connection is assigned to it;
 - run arbitrary commands and reach any network host.
 
 ## Defaults that widen it

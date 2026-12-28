@@ -117,8 +117,9 @@ literal would copy the secret into the world-readable store.
 | `persistedPaths` | read-only | Paths to persist on an ephemeral root: `/var/lib/paperclip`, plus the PostgreSQL data dir when `createLocally`. See [impermanence](docs/operations.md#impermanence). |
 | `adapters.<type>.enable` | `false` | Allow the adapter type and put its CLI on the unit `PATH`. |
 | `adapters.<type>.package` | per type | The CLI. See [adapters](docs/adapters.md). |
-| `browser.enable` | `false` | Headless Chromium for agents through Playwright MCP, with one persistent profile. See [headless browser](docs/adapters.md#headless-browser). |
+| `browser.enable` | `false` | `paperclip-browser.service`: headless Chromium behind Playwright MCP on loopback, one persistent profile. Add it in Paperclip as a remote MCP connection, per agent. See [headless browser](docs/adapters.md#headless-browser). |
 | `browser.package` | `pkgs.playwright-mcp` | The Playwright MCP server. |
+| `browser.port` | `8931` | Loopback port of the browser MCP (no auth). |
 
 Module defaults in `environment` (`mkDefault`): `DATABASE_POOL_MAX = "10"`, `DATABASE_DEDICATED_CONNECTION_MAX = "8"`,
 `PAPERCLIP_PG_DUMP_PATH` (see [operations](docs/operations.md#database)).

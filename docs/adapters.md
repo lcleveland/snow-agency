@@ -129,35 +129,36 @@ nixpkgs `github-copilot-cli`. Sign in by saving a Copilot token connection in th
 ## Headless browser
 
 ```nix
-services.paperclip.browser.enable = true;
+services.paperclip.browser.enable = true;   # browser.port defaults to 8931
 ```
 
-A headless Chromium that agents drive through Playwright MCP, for web apps with no API. It runs as `paperclip`
-with one persistent profile in `/var/lib/paperclip/browser`, so sign-ins survive between runs. End users set
-up nothing. This is not Claude in Chrome: that needs a `/login` Claude account and a signed-in Chrome extension,
-and reaches a person's own browser.
+`paperclip-browser.service` runs one headless Chromium behind Playwright MCP at `http://127.0.0.1:8931/mcp`, for
+web apps with no API. It runs as `paperclip` with one persistent profile in `/var/lib/paperclip/browser`, so
+sign-ins survive restarts. End users set up nothing. This is not Claude in Chrome: that needs a `/login` Claude
+account and a signed-in Chrome extension, and reaches a person's own browser.
 
-**Give an agent the browser** (Claude, `engine: "cli"`; ACP not checked): in its adapter config set
-`extraArgs: ["--mcp-config", "/etc/paperclip/browser-mcp.json"]`. The tools appear as `mcp__browser__*`. This
-works alongside the MCP config Paperclip passes itself.
+**Give an agent the browser:** in Paperclip, add a remote MCP connection with URL
+`http://127.0.0.1:8931/mcp` and no auth, then assign it to the agents that need it, like any other MCP
+connection. Paperclip allows loopback MCP URLs only when `exposure = "private"`. It is a service, not a local
+stdio connection, because Paperclip starts a stdio server for each tool call, which would lose the open page.
 
 **Sign in to a site** (once, and again when its session expires):
 
-1. Stop agent runs that use the browser. The profile allows one Chrome at a time.
-2. `sudo paperclip-browser-login` (optional port argument, default 9222). It opens the profile headless with
-   DevTools on `127.0.0.1`.
-3. From your PC: `ssh -L 9222:127.0.0.1:9222 <host>`, open `chrome://inspect`, add `localhost:9222` under
+1. `sudo paperclip-browser-login` (optional port argument, default 9222). It stops the browser service, then
+   opens the profile headless with DevTools on `127.0.0.1`. Agent browser calls fail until you finish.
+2. From your PC: `ssh -L 9222:127.0.0.1:9222 <host>`, open `chrome://inspect`, add `localhost:9222` under
    Configure, click **inspect** on the tab, and sign in there. MFA works as usual.
-4. Ctrl-C. The cookies stay in the profile.
+3. Ctrl-C. The cookies stay in the profile and the service starts again.
 
 Use a dedicated service account with the least rights the agent needs.
 
-- **Every agent can use these sessions.** Any agent can start the browser, or read the profile and its cookies
-  (see [trust model](trust-model.md)).
-- While `paperclip-browser-login` runs, any local user can reach the DevTools port and drive the signed-in
-  browser.
-- Two runs using the browser at once: the second fails on the profile lock.
+- **One browser for every assigned agent.** They share tabs and sessions, so two agents using it at once can
+  step on each other's pages.
+- **No auth on the port.** Any local user, and any agent whether assigned or not, can reach `127.0.0.1:8931` and
+  drive the signed-in browser, or read the profile (see [trust model](trust-model.md)). Assigning the connection
+  controls which agents see the tools, not who can reach the port.
 
+## Unsupported
 
 - The community `copilot_local` adapter: third-party code; use `paperclip_runner` above.
 - Non-local environment drivers (ssh, sandbox, plugin).
