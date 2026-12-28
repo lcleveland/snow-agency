@@ -164,6 +164,7 @@ Environment (fixed by the module unless noted):
 | `PGHOST`, `PGUSER` | local only: `/run/postgresql`, `<user>` (the bundled postgres.js reads the socket from `PGHOST`; [#16](https://github.com/lcleveland/snow-agency/issues/16)) |
 | `PAPERCLIP_PG_DUMP_PATH` | local: `${config.services.postgresql.package}/bin/pg_dump`. External: `lib.mkDefault "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump"` (newest major when the consumer's nixpkgs has it, else the default; [#16](https://github.com/lcleveland/snow-agency/issues/16)) (a newer pg_dump dumps older servers; override via `environment`; backup-lib falls back to its JS dumper on failure). ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22)) |
 | `PAPERCLIP_ADAPTERS_FILE` | store path of the generated adapters JSON (always set) |
+| `SHELL` | `${pkgs.bash}/bin/bash` (always). systemd sets it to the `paperclip` user's `nologin`, and agent shell tools (OpenCode, Claude Code) run `$SHELL`. The account keeps `nologin` ([#33](https://github.com/lcleveland/snow-agency/issues/33)) |
 | `OPENCODE_CONFIG_CONTENT` | OpenCode + Ollama only, via `environment` (`mkDefault`); see [Local models](#local-models-opencode-on-ollama) |
 | `DATABASE_POOL_MAX`, `DATABASE_DEDICATED_CONNECTION_MAX` | `10`, `8` via `environment` (`mkDefault`) |
 | everything in `environment` | as given |
@@ -231,7 +232,7 @@ The module always writes `PAPERCLIP_ADAPTERS_FILE`, a JSON array of `{"adapterTy
 | `gemini_local` | `pkgs.gemini-cli` | ACP (`gemini --acp`) | nixpkgs lags upstream; override `package` if needed |
 | `kimi_local` | `null` | ACP (`kimi acp`) | not packaged; assertion requires the operator's `package` |
 | `grok_local` | `null` | CLI | not packaged; assertion; nixpkgs `grok-cli` is a different project |
-| `opencode_local` | `pkgs.opencode` | CLI | nixpkgs 2.x vs Paperclip-qualified 1.18.x; override if needed |
+| `opencode_local` | `pkgs.opencode` | CLI | newest nixpkgs (2.x, owner decision); the adapter targets 1.18 and is patched for 2.x ([#32](https://github.com/lcleveland/snow-agency/issues/32)) |
 | `pi_local` | `pkgs.pi-coding-agent` | CLI | |
 | `cursor` | nixpkgs `cursor-cli` (unfree) wrapped to expose `bin/agent` | CLI | adapter default command is `agent`; nixpkgs ships `cursor-agent` |
 | `cursor_cloud`, `openclaw_gateway`, `process`, `http` | (no `package` option) | n/a | enable only adds the type to the list |
@@ -249,12 +250,14 @@ Rules:
 
 ## Local models (OpenCode on Ollama)
 
-Sources: [#30](https://github.com/lcleveland/snow-agency/issues/30).
+Sources: [#30](https://github.com/lcleveland/snow-agency/issues/30), [#31](https://github.com/lcleveland/snow-agency/issues/31), [#32](https://github.com/lcleveland/snow-agency/issues/32).
 
 Hermes (`hermes_local`, `hermes_gateway`, the `hermes-agent` input) was removed by owner decision in [#30](https://github.com/lcleveland/snow-agency/issues/30), in favor of OpenCode. The earlier Hermes decisions ([#18](https://github.com/lcleveland/snow-agency/issues/18), [#24](https://github.com/lcleveland/snow-agency/issues/24), [#28](https://github.com/lcleveland/snow-agency/issues/28)) are superseded.
 
 - When `adapters.opencode_local.enable` and `services.ollama.enable` are both set, the module adds `OPENCODE_CONFIG_CONTENT` to `environment` (`mkDefault`, so the operator can override it): `{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","name":"Ollama","options":{"baseURL":"http://<host>:<port>/v1"}}}}` from `services.ollama.host`/`port`, with a wildcard host (`0.0.0.0`, `::`, `[::]`, empty) mapped to `127.0.0.1`.
 - Only OpenCode reads it. The Paperclip opencode adapter passes `process.env` to both model discovery (`opencode models`) and runs, so Add Agent lists every pulled model as `ollama/<name>` with no static list; models pulled later appear after the adapter's short discovery cache.
+- The package patches the UI bundle (`index-*.js` `AiConnectionField`, `NewAgent-*.js`) so an `opencode_local` model whose prefix is not a managed provider (`anthropic`, `openai`, `google`, `openrouter`, `xai`) shows no Connection field and saves no `aiConnection`; runs use the unit env. The server requires a connection only for SSH environments. A "Local endpoint" connection is not the path: it rewrites the model to `paperclip/<model>` and empties the dropdown ([#31](https://github.com/lcleveland/snow-agency/issues/31)).
+- The package patches the opencode adapter for OpenCode 2.x: `run --standalone` replaces the removed `--dir` (working directory from spawn `cwd` plus `PWD`), and a variant is sent as `--model provider/model#variant` ([#32](https://github.com/lcleveland/snow-agency/issues/32)).
 - Neither toggle is enabled by the module. It does not configure `services.ollama` otherwise; Ollama's default context (observed 32K) is raised by the operator with `services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH`.
 
 ## Credentials and admin bootstrap

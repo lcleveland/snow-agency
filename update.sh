@@ -56,5 +56,7 @@ find "$nm" -path '*/@anthropic-ai/claude-agent-sdk/package.json' -exec jq -r '"c
 echo "claude-code: nixpkgs $(nixver claude-code)"
 find "$nm" -path '*/@openai/codex/package.json' -exec jq -r '"codex: bundled \(.version) (\(input_filename))"' {} + | sed "s|$nm/||"
 echo "codex: nixpkgs $(nixver codex)"
+jq -r '"opencode: bundled \(.version) (adapter target)"' "$nm/opencode-ai/package.json"
+echo "opencode: nixpkgs $(nixver opencode) (adapter patched for 2.x, #32)"
 
 echo "Done."
