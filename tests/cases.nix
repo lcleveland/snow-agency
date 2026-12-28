@@ -3,6 +3,8 @@
 { lib, is, eq, asserts, clean, warns, hermesMinimal, hermesWithPatchelf }:
 let
   svc = c: c.systemd.services.paperclip;
+  adm = c: c.systemd.services.paperclip-admin;
+  admScript = c: builtins.readFile (adm c).serviceConfig.ExecStart;
   sc = c: (svc c).serviceConfig;
   env = c: (svc c).environment;
   script = c: builtins.readFile (sc c).ExecStart; # builds the tiny wrapper (IFD)
@@ -42,13 +44,13 @@ in
         PAPERCLIP_HOME = "/var/lib/paperclip";
         HERMES_HOME = "/var/lib/paperclip/.hermes";
         PAPERCLIP_INSTANCE_ID = "default";
-        PAPERCLIP_DEPLOYMENT_MODE = "local_trusted";
+        PAPERCLIP_DEPLOYMENT_MODE = "authenticated";
         PAPERCLIP_DEPLOYMENT_EXPOSURE = "private";
         HOST = "127.0.0.1";
         PAPERCLIP_BIND = "loopback";
         PORT = "3100";
         PAPERCLIP_MIGRATION_AUTO_APPLY = "true";
-        PAPERCLIP_AUTH_DISABLE_SIGN_UP = "false";
+        PAPERCLIP_AUTH_DISABLE_SIGN_UP = "true";
         DATABASE_POOL_MAX = "10";
         DATABASE_DEDICATED_CONNECTION_MAX = "8";
         DATABASE_URL = "postgres:///paperclip";
@@ -111,6 +113,82 @@ in
         server = { deploymentMode = "authenticated"; exposure = "private"; };
       } (cliConfig c))
     ];
+  };
+
+  # Automated admin provisioning (#25): oneshot before the server, authenticated mode only.
+  adminUnit = {
+    config = { };
+    check = c: let a = adm c; asc = a.serviceConfig; in [
+      (clean c)
+      (eq "Type" "oneshot" asc.Type)
+      (eq "User" "paperclip" asc.User)
+      (eq "Group" "paperclip" asc.Group)
+      (eq "before" [ "paperclip.service" ] a.before)
+      (eq "partOf" [ "paperclip.service" ] a.partOf)
+      (eq "wantedBy" [ "paperclip.service" ] a.wantedBy)
+      (is "no RemainAfterExit" (!(asc ? RemainAfterExit) || asc.RemainAfterExit == false))
+      (is "after postgresql.target" (lib.elem "postgresql.target" a.after))
+      (is "requires postgresql.target" (lib.elem "postgresql.target" a.requires))
+      (eq "LoadCredential (no admin-password without passwordFile)" [ ] asc.LoadCredential)
+      (eq "same EnvironmentFile" (sc c).EnvironmentFile asc.EnvironmentFile)
+      (eq "same env as the server, plus the admin email"
+        ((env c) // { PAPERCLIP_ADMIN_EMAIL = "admin@paperclip.local"; PAPERCLIP_ADMIN_NAME = "admin@paperclip.local";
+          PAPERCLIP_ADMIN_PASSWORD_FILE = "/var/lib/paperclip/instances/default/secrets/admin-password"; PAPERCLIP_ADMIN_PASSWORD_GENERATE = "1"; })
+        (removeAttrs a.environment [ "PATH" ] // { PATH = (env c).PATH; }))
+      (eq "same hardening" (lib.getAttrs [ "ProtectSystem" "ProtectHome" "PrivateTmp" "PrivateDevices" "NoNewPrivileges"
+        "CapabilityBoundingSet" "RestrictAddressFamilies" "UMask" "StateDirectory" "StateDirectoryMode" ] (sc c))
+        (lib.getAttrs [ "ProtectSystem" "ProtectHome" "PrivateTmp" "PrivateDevices" "NoNewPrivileges"
+        "CapabilityBoundingSet" "RestrictAddressFamilies" "UMask" "StateDirectory" "StateDirectoryMode" ] asc))
+      (contains "runs the provisioning script" "provision-admin.mjs" (admScript c))
+      (contains "uses the server dist from the FOD" "-paperclip-node-modules-" (admScript c))
+      (contains "exports jwt secret like the server" "export PAPERCLIP_AGENT_JWT_SECRET" (admScript c))
+      (lacks "password never in argv" "admin-password\"" (admScript c))
+    ];
+  };
+  adminPasswordFile = {
+    config.services.paperclip.auth = {
+      secretFile = "/run/secrets/auth";
+      admin = { email = "ops@example.com"; name = "Ops"; passwordFile = "/run/secrets/admin-pw"; };
+    };
+    check = c: let a = adm c; in [
+      (clean c)
+      (eq "admin LoadCredential" [ "admin-password:/run/secrets/admin-pw" "auth-secret:/run/secrets/auth" ] a.serviceConfig.LoadCredential)
+      (eq "server LoadCredential has no admin-password" [ "auth-secret:/run/secrets/auth" ] (sc c).LoadCredential)
+      (eq "email" "ops@example.com" a.environment.PAPERCLIP_ADMIN_EMAIL)
+      (eq "name" "Ops" a.environment.PAPERCLIP_ADMIN_NAME)
+      (is "no generation" (!a.environment ? PAPERCLIP_ADMIN_PASSWORD_GENERATE))
+      (contains "reads the credential" "$CREDENTIALS_DIRECTORY/admin-password" (admScript c))
+      (contains "reads auth credential like the server" "$CREDENTIALS_DIRECTORY/auth-secret" (admScript c))
+    ];
+  };
+  adminExternalDb = {
+    config.services.paperclip.database = { createLocally = false; urlFile = "/run/secrets/db-url"; };
+    check = c: [
+      (clean c)
+      (eq "admin requires" [ ] (adm c).requires)
+      (eq "admin LoadCredential" [ "database-url:/run/secrets/db-url" ] (adm c).serviceConfig.LoadCredential)
+    ];
+  };
+  localTrustedWarns = {
+    config.services.paperclip.deploymentMode = "local_trusted";
+    check = c: [
+      (clean c)
+      (warns ".*local_trusted.*paperclip.*403.*" c)
+      (is "no admin unit" (!c.systemd.services ? paperclip-admin))
+      (is "no derived publicUrl" (!(env c) ? PAPERCLIP_PUBLIC_URL))
+    ];
+  };
+  noDerivedPublicUrl = {
+    config = { };
+    check = c: [ (is "no PAPERCLIP_PUBLIC_URL by default" (!(env c) ? PAPERCLIP_PUBLIC_URL)) ];
+  };
+  pathLiteralAdminPassword = {
+    config.services.paperclip.auth.admin.passwordFile = /run/secrets/admin-pw;
+    check = c: [ (asserts ".*auth.admin.passwordFile must be absolute path strings.*" c) ];
+  };
+  adminPasswordInStore = {
+    config.services.paperclip.auth.admin.passwordFile = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-pw";
+    check = c: [ (asserts ".*auth.admin.passwordFile.*/nix/store.*" c) ];
   };
 
   authenticated = {
@@ -262,7 +340,7 @@ in
 
   # Assertion 1
   localTrustedNonLoopback = {
-    config.services.paperclip.host = "0.0.0.0";
+    config.services.paperclip = { deploymentMode = "local_trusted"; host = "0.0.0.0"; };
     check = c: [ (asserts ".*local_trusted.*loopback.*" c) ];
   };
   # Assertion 2
@@ -359,9 +437,16 @@ in
     ];
   };
   # Docs examples (README.md, docs/*.md): evaluated verbatim from the markdown.
-  docLocalTrusted = {
-    config = docModule ../README.md "local-trusted";
-    check = c: [ (clean c) (eq "mode" "local_trusted" (env c).PAPERCLIP_DEPLOYMENT_MODE) (is "builds codex" (drvPaths c != [ ])) ];
+  docMinimal = {
+    config = docModule ../README.md "minimal";
+    check = c: [
+      (clean c)
+      (eq "warnings" [ ] c.warnings)
+      (eq "mode" "authenticated" (env c).PAPERCLIP_DEPLOYMENT_MODE)
+      (eq "sign-up off" "true" (env c).PAPERCLIP_AUTH_DISABLE_SIGN_UP)
+      (is "admin provisioned" (c.systemd.services ? paperclip-admin))
+      (is "builds codex" (drvPaths c != [ ]))
+    ];
   };
   docAuthenticated = {
     config = docModule ../README.md "authenticated";
@@ -370,6 +455,8 @@ in
       (eq "bind" "lan" (env c).PAPERCLIP_BIND)
       (eq "public url" "https://paperclip.example.com" (env c).PAPERCLIP_PUBLIC_URL)
       (eq "LoadCredential" [ "auth-secret:/run/secrets/paperclip-auth-secret" ] (sc c).LoadCredential)
+      (eq "mode" "authenticated" (env c).PAPERCLIP_DEPLOYMENT_MODE)
+      (eq "sign-up off" "true" (env c).PAPERCLIP_AUTH_DISABLE_SIGN_UP)
     ];
   };
   docUnfree = {

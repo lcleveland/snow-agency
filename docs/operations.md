@@ -64,16 +64,50 @@ To let agents work on a checkout elsewhere (say `/srv/repos/app`):
 
 ## Admin bootstrap
 
-Nothing is created automatically.
+In `authenticated` mode (the default) the admin is created for you. `paperclip-admin.service`, a oneshot
+running as `paperclip` with the server's environment, credentials and hardening, runs **before** the server
+(`paperclip.service` pulls it in), so the port is not open yet. It:
 
-| Mode | First admin |
-|---|---|
-| `local_trusted` | No login; loopback only. |
-| `authenticated` + `private` | The first browser user to sign in claims admin. Keep the instance unreachable by others until then, then set `auth.disableSignUp = true`. |
-| `authenticated` + `public` | `sudo paperclip-cli auth bootstrap-ceo` prints an invite URL. |
+1. applies pending migrations;
+2. creates the user `auth.admin.email` if it does not exist, with the initial password;
+3. makes that user an instance admin, additively:
+   - no admin yet: it claims the first admin;
+   - `local-board` is the only admin (the instance ran `local_trusted` before): it runs upstream's board claim,
+     so `local-board` stops being an instance admin and the user owns every company. Logged to the journal.
+     Switching back to `local_trusted` re-seeds `local-board`;
+   - other admins exist: it promotes the user and keeps them. It never demotes anyone.
 
-Switching `local_trusted` → `authenticated` logs a one-time `/board-claim/<token>?code=<code>` URL to the journal
-(`journalctl -u paperclip`).
+It is idempotent and never changes an existing password; rotate passwords in the UI. Changing `auth.admin.email`
+adds a second admin and keeps the old one (remove it in the UI). Sessions are never invalidated.
+
+The initial password comes from `auth.admin.passwordFile` (LoadCredential) if set. Otherwise it is generated
+once into `instances/default/secrets/admin-password` (0600, never overwritten) and reused; it is never printed:
+
+```sh
+sudo cat /var/lib/paperclip/instances/default/secrets/admin-password
+journalctl -u paperclip-admin -b      # what provisioning did
+```
+
+There is no Nix-side password recovery: if you lose the password after changing it in the UI, set a new
+`auth.admin.email` to get a fresh admin.
+
+**Fail-open.** If provisioning fails, the server still starts, without the admin; check
+`systemctl status paperclip-admin`. Sign-up is off by default (`auth.disableSignUp = true`), so nobody else can
+register in the meantime.
+
+The script calls internal APIs of the pinned Paperclip build. Nix pins them, but a Paperclip upgrade can break
+them; check `paperclip-admin` after every upgrade.
+
+Manual fallback (provisioning failed, or you turned sign-up on and seeded admins yourself):
+
+- A host that ran `local_trusted` and has `local-board` as its only admin makes the server log a one-time
+  `BOARD CLAIM REQUIRED … /board-claim/<token>?code=<code>` URL (`journalctl -u paperclip`). Open it while signed in,
+  promptly: anyone who can read the journal can use it. `/api/bootstrap/claim` returns 409 there.
+- `sudo paperclip-cli auth bootstrap-ceo [--force]` prints an invite URL.
+
+`local_trusted` has no login; only processes running as `paperclip` (e.g. `sudo paperclip-cli`) can use the board,
+and the web UI returns 403 for everyone else. The module warns when you select it. In `authenticated` mode,
+`paperclip-cli` API commands need a login or a board key.
 
 ## `paperclip-cli`
 

@@ -28,6 +28,10 @@ let
     export ${c.var}
   '') presentCredentials);
   generatedJwtSecret = "${secretsDir}/agent-jwt-secret";
+  provisionAdmin = cfg.deploymentMode == "authenticated";
+  adminCredentials = credentials // lib.optionalAttrs (cfg.auth.admin.passwordFile != null) {
+    admin-password = { file = cfg.auth.admin.passwordFile; };
+  };
 
   # Secret-free config.json for the CLI only (bootstrap-ceo refuses to run without one); env wins over it.
   cliConfig = pkgs.writeText "paperclip-cli-config.json" (builtins.toJSON {
@@ -59,7 +63,8 @@ let
     exec ${pkgs.util-linux}/bin/runuser -m -u paperclip -- ${cfg.package}/bin/paperclipai "$@"
   '';
 
-  start = pkgs.writeShellScript "paperclip-start" ''
+  # Unit-side env setup shared by the server and paperclip-admin, so both see the same secrets.
+  unitEnv = ''
     set -eu
     ${exportCredentials (name: _: ''"$CREDENTIALS_DIRECTORY/${name}"'')}
     ${lib.optionalString (cfg.auth.agentJwtSecretFile == null) ''
@@ -71,8 +76,22 @@ let
       PAPERCLIP_AGENT_JWT_SECRET=$(< "$f")
       export PAPERCLIP_AGENT_JWT_SECRET
     ''}
+  '';
+  serverDist = "${cfg.package.deps}/node_modules/@paperclipai/server/dist";
+
+  start = pkgs.writeShellScript "paperclip-start" ''
+    ${unitEnv}
     # Realpath, not lib/paperclip/node_modules: the server only starts when argv[1] equals its own realpath.
-    exec node ${cfg.package.deps}/node_modules/@paperclipai/server/dist/index.js
+    exec node ${serverDist}/index.js
+  '';
+
+  provision = pkgs.writeShellScript "paperclip-admin" ''
+    ${unitEnv}
+    ${lib.optionalString (cfg.auth.admin.passwordFile != null) ''
+      PAPERCLIP_ADMIN_PASSWORD_FILE="$CREDENTIALS_DIRECTORY/admin-password"
+      export PAPERCLIP_ADMIN_PASSWORD_FILE
+    ''}
+    exec node ${./provision-admin.mjs} ${serverDist}
   '';
 
   # Adapter toggles: type -> `package` option (null = the type has no CLI, so no option).
@@ -115,6 +134,7 @@ let
     { name = "auth.agentJwtSecretFile"; values = [ cfg.auth.agentJwtSecretFile ]; }
     { name = "database.urlFile"; values = [ db.urlFile ]; }
     { name = "environmentFiles"; values = cfg.environmentFiles; }
+    { name = "auth.admin.passwordFile"; values = [ cfg.auth.admin.passwordFile ]; }
   ]);
 
   # Warning 1: ReadWritePaths on sensitive roots.
@@ -143,8 +163,8 @@ in
     };
     deploymentMode = lib.mkOption {
       type = lib.types.enum [ "local_trusted" "authenticated" ];
-      default = "local_trusted";
-      description = "`PAPERCLIP_DEPLOYMENT_MODE`. `local_trusted` requires a loopback `host`.";
+      default = "authenticated";
+      description = "`PAPERCLIP_DEPLOYMENT_MODE`. `authenticated` provisions the admin (`auth.admin`) before the server starts. `local_trusted` requires a loopback `host` and only lets processes running as `paperclip` use the board (warned).";
     };
     exposure = lib.mkOption {
       type = lib.types.enum [ "private" "public" ];
@@ -163,8 +183,30 @@ in
     };
     auth.disableSignUp = lib.mkOption {
       type = lib.types.bool;
-      default = false;
-      description = "`PAPERCLIP_AUTH_DISABLE_SIGN_UP`. Set after the first admin exists.";
+      default = true;
+      description = "`PAPERCLIP_AUTH_DISABLE_SIGN_UP`. The admin is provisioned by `paperclip-admin.service`, so sign-up is off by default.";
+    };
+    auth.admin = {
+      email = lib.mkOption {
+        type = lib.types.str;
+        default = "admin@paperclip.local";
+        description = "Email (login) of the admin that `paperclip-admin.service` creates and makes instance admin before the server starts (authenticated mode). Changing it adds a new admin; the old one is kept.";
+      };
+      name = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Display name of the admin. Null means the email.";
+      };
+      passwordFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = ''
+          Absolute path (a string, not a Nix path literal, not under /nix/store) of a file holding the admin's
+          initial password, loaded with LoadCredential. Used only when the admin user is created; later changes
+          go through the UI. When null, a password is generated once into `${secretsDir}/admin-password`
+          (mode 0600); read it with `sudo cat`.
+        '';
+      };
     };
     auth.agentJwtSecretFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -251,10 +293,16 @@ in
         assertion = pathLiteralOptions == [ ];
         message = "services.paperclip: ${lib.concatStringsSep ", " pathLiteralOptions} must be absolute path strings (\"/run/secrets/x\"), not Nix path literals, which copy the secret into the world-readable store.";
       }
+      {
+        assertion = cfg.auth.admin.passwordFile == null || !lib.hasPrefix "${builtins.storeDir}/" (toString cfg.auth.admin.passwordFile);
+        message = "services.paperclip: auth.admin.passwordFile must not be under ${builtins.storeDir}/ (the store is world-readable).";
+      }
     ];
 
     warnings = lib.optional (badRwPaths != [ ])
-      "services.paperclip: ReadWritePaths includes ${lib.concatStringsSep ", " badRwPaths}; every agent can write there (see docs/trust-model.md).";
+      "services.paperclip: ReadWritePaths includes ${lib.concatStringsSep ", " badRwPaths}; every agent can write there (see docs/trust-model.md)."
+      ++ lib.optional (cfg.deploymentMode == "local_trusted")
+      "services.paperclip: deploymentMode = \"local_trusted\" only lets processes running as paperclip (e.g. paperclip-cli) use the board; the web UI returns 403 for everyone else. Use \"authenticated\" (the default) for browser access.";
 
     services.paperclip.environment = lib.mapAttrs (_: lib.mkDefault) ({
       DATABASE_POOL_MAX = "10";
@@ -350,5 +398,30 @@ in
         RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" ];
       };
     };
+
+    # Seeds the admin before the port opens (no claim race, no claim URL). Fail-open: the server
+    # only Wants it, so it still starts if provisioning fails.
+    systemd.services.paperclip-admin = lib.mkIf provisionAdmin (let server = config.systemd.services.paperclip; in {
+      description = "Paperclip admin provisioning";
+      wantedBy = [ "paperclip.service" ];
+      before = [ "paperclip.service" ];
+      partOf = [ "paperclip.service" ];
+      inherit (server) after wants requires;
+      path = [ cfg.package.nodejs ];
+      # Same env as the server (incl. operator overrides); NixOS sets PATH etc. per unit.
+      environment = removeAttrs server.environment [ "PATH" "LOCALE_ARCHIVE" "TZDIR" ] // {
+        PAPERCLIP_ADMIN_EMAIL = cfg.auth.admin.email;
+        PAPERCLIP_ADMIN_NAME = if cfg.auth.admin.name == null then cfg.auth.admin.email else cfg.auth.admin.name;
+      } // lib.optionalAttrs (cfg.auth.admin.passwordFile == null) {
+        PAPERCLIP_ADMIN_PASSWORD_FILE = "${secretsDir}/admin-password";
+        PAPERCLIP_ADMIN_PASSWORD_GENERATE = "1";
+      };
+      # Same user, state dir, credentials and hardening as the server.
+      serviceConfig = removeAttrs server.serviceConfig [ "Type" "NotifyAccess" "ExecStart" "Restart" "KillMode" "TimeoutStopSec" ] // {
+        Type = "oneshot";
+        ExecStart = provision;
+        LoadCredential = lib.mapAttrsToList (name: c: "${name}:${c.file}") (lib.filterAttrs (_: c: c.file != null) adminCredentials);
+      };
+    });
   };
 }

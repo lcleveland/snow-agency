@@ -3,7 +3,7 @@
 Run [Paperclip](https://github.com/paperclipai/paperclip) AI agent companies on NixOS.
 
 A flake with a `paperclip` package and a `services.paperclip` NixOS module. Paperclip runs as a hardened
-system service in `local_trusted` or `authenticated` mode, with PostgreSQL (local or external) and
+system service in `authenticated` mode (default; the admin account is created for you) or `local_trusted` mode, with PostgreSQL (local or external) and
 off-by-default toggles for each supported agent adapter.
 
 - **Platform:** `x86_64-linux` only.
@@ -65,9 +65,10 @@ inputs = {
 
 ## Examples
 
-Minimal, loopback only, no login (`local_trusted`), local PostgreSQL:
+Minimal: loopback only, local PostgreSQL, `authenticated` with an admin account created before the server
+starts. Nothing else to run:
 
-<!-- eval: local-trusted -->
+<!-- eval: minimal -->
 ```nix
 {
   services.paperclip = {
@@ -78,26 +79,34 @@ Minimal, loopback only, no login (`local_trusted`), local PostgreSQL:
 }
 ```
 
-Open on `http://127.0.0.1:3100`. With `authenticated`, users sign in, and the listener can face a LAN or a
-reverse proxy you provide:
+Open `http://127.0.0.1:3100` and sign in as `admin@paperclip.local` with the generated password:
+
+```sh
+sudo cat /var/lib/paperclip/instances/default/secrets/admin-password
+```
+
+Change the password in the UI afterwards; the module sets it only when it creates the account. To choose the
+email or initial password, set `auth.admin.email` / `auth.admin.passwordFile` (see
+[operations](docs/operations.md#admin-bootstrap)).
+
+The listener can also face a LAN or a reverse proxy you provide:
 
 <!-- eval: authenticated -->
 ```nix
 {
   services.paperclip = {
     enable = true;
-    deploymentMode = "authenticated";
     host = "0.0.0.0";
     exposure = "public";
     publicUrl = "https://paperclip.example.com";
     auth.secretFile = "/run/secrets/paperclip-auth-secret"; # absolute string, never a Nix path literal
-    auth.disableSignUp = true;                               # after the first admin exists
     environmentFiles = [ "/run/secrets/paperclip.env" ];
   };
 }
 ```
 
-Then create the first admin: `sudo paperclip-cli auth bootstrap-ceo` (see [operations](docs/operations.md#admin-bootstrap)).
+`deploymentMode = "local_trusted"` (no login) is still available but warned: only processes running as
+`paperclip`, such as `sudo paperclip-cli`, can use the board; the web UI returns 403 for everyone else.
 
 ## Options
 
@@ -110,12 +119,15 @@ literal would copy the secret into the world-readable store.
 | `package` | `pkgs.callPackage ./nix/package.nix {}` | Paperclip, built with your pkgs. An override must expose `passthru.deps` and `passthru.nodejs`. |
 | `host` | `"127.0.0.1"` | `HOST`. `PAPERCLIP_BIND` is derived: `loopback`, `lan` (`0.0.0.0`/`::`), else `custom`. IPv4 only: `::1` binds 127.0.0.1, `::` binds 0.0.0.0. |
 | `port` | `3100` | `PORT`. |
-| `deploymentMode` | `"local_trusted"` | `local_trusted` (requires a loopback `host`) or `authenticated`. |
+| `deploymentMode` | `"authenticated"` | `authenticated` (provisions `auth.admin` before the server starts) or `local_trusted` (requires a loopback `host`; warned, the UI returns 403). |
 | `exposure` | `"private"` | `private` or `public`. |
 | `publicUrl` | `null` | `PAPERCLIP_PUBLIC_URL`. Required for `public`. |
 | `auth.secretFile` | `null` | File holding `BETTER_AUTH_SECRET`. Falls back to the agent JWT secret when unset. |
 | `auth.agentJwtSecretFile` | `null` | File holding `PAPERCLIP_AGENT_JWT_SECRET`. When `null`, generated once into `/var/lib/paperclip/instances/default/secrets/` (0600). |
-| `auth.disableSignUp` | `false` | Set after the first admin exists. |
+| `auth.disableSignUp` | `true` | `PAPERCLIP_AUTH_DISABLE_SIGN_UP`. The admin is provisioned, so sign-up stays off. |
+| `auth.admin.email` | `"admin@paperclip.local"` | Admin created and made instance admin before the server starts (authenticated). Changing it adds an admin; the old one is kept. |
+| `auth.admin.name` | `null` | Display name; `null` means the email. |
+| `auth.admin.passwordFile` | `null` | File holding the initial password (LoadCredential; not under `/nix/store`). Used only at creation. When `null`, generated into `/var/lib/paperclip/instances/default/secrets/admin-password` (0600). |
 | `environmentFiles` | `[]` | systemd `EnvironmentFile=`s. Provider keys go here. |
 | `environment` | module defaults | Extra unit env; overrides the module's values. Cannot set `PAPERCLIP_ADAPTERS` or `PAPERCLIP_RUNNER_BINARY`. |
 | `database.createLocally` | `true` | Local PostgreSQL with peer auth. |

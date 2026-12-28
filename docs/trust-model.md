@@ -33,6 +33,22 @@ Every agent runs as the system user `paperclip`, in the same unit, with the same
   `/root` and `/run`.
 - Keep `local_trusted` on loopback (asserted), and put `authenticated` behind your own TLS and firewall.
 
+## Admin account
+
+- In `authenticated` mode the admin is provisioned **before the port opens**, so no local user can race to claim
+  the first admin (`/api/bootstrap/claim`) or the board. `paperclip-cli auth bootstrap-ceo` alone does not close
+  that window: it only creates an invite, which the claim endpoint ignores.
+- **Fail-open:** if `paperclip-admin` fails, the server still starts without an admin. Sign-up is off by default,
+  so nobody can register, but on a multi-user host an instance with no admin and sign-up turned on is open to the
+  first local user.
+- The provisioning script uses internal Paperclip APIs, pinned by Nix; an upgrade can break it (see
+  [operations](operations.md#admin-bootstrap)).
+- The generated password sits in `instances/default/secrets/admin-password`; like `master.key`, every agent can
+  read it. Change it in the UI after the first login (the module never rewrites it).
+- Without `auth.secretFile`, sessions are signed with the agent JWT secret, which every agent can read anyway.
+- The board-claim URL (manual fallback for former `local_trusted` hosts) is in the journal; anyone who can read the
+  journal can claim the board with it. Use it promptly.
+
 ## Unit hardening
 
 On: `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp`, `PrivateDevices`, `NoNewPrivileges`, empty

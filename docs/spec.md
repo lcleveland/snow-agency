@@ -24,7 +24,7 @@ Where tickets conflict, the later resolution wins. Packaging was revised by Serv
 Sources: [map #1](https://github.com/lcleveland/snow-agency/issues/1).
 
 - A public flake exporting a Paperclip package and a `services.paperclip` NixOS module.
-- Runs Paperclip (`paperclipai/paperclip`, Node 24) as a system service in `local_trusted` or `authenticated` mode.
+- Runs Paperclip (`paperclipai/paperclip`, Node 24) as a system service in `authenticated` (default, admin provisioned automatically) or `local_trusted` mode.
 - Every supported official adapter is an off-by-default toggle. `hermes_local` is proven end to end on a local model.
 - Verification is manual (the checklist below). No VM tests.
 - Platform: `x86_64-linux` only.
@@ -119,12 +119,15 @@ All under `services.paperclip`. File options take absolute path strings outside 
 | `package` | package | `pkgs.callPackage ./nix/package.nix {}` | Paperclip package, built with the consumer's pkgs. Must expose `passthru.deps` and `passthru.nodejs`. |
 | `host` | str | `"127.0.0.1"` | Listen address. `HOST`; `PAPERCLIP_BIND` is derived from it (`loopback`, `lan` for `0.0.0.0`/`::`, else `custom`). Upstream binds IPv4 only: `::1` binds 127.0.0.1, `::` binds 0.0.0.0. ([#15](https://github.com/lcleveland/snow-agency/issues/15)) |
 | `port` | port | `3100` | `PORT`. |
-| `deploymentMode` | enum `local_trusted`, `authenticated` | `"local_trusted"` | `PAPERCLIP_DEPLOYMENT_MODE`. |
+| `deploymentMode` | enum `local_trusted`, `authenticated` | `"authenticated"` | `PAPERCLIP_DEPLOYMENT_MODE`. No `publicUrl` is derived: on loopback the auth base URL comes from the request. ([#25](https://github.com/lcleveland/snow-agency/issues/25)) |
 | `exposure` | enum `private`, `public` | `"private"` | `PAPERCLIP_DEPLOYMENT_EXPOSURE`. |
 | `publicUrl` | null or str | `null` | `PAPERCLIP_PUBLIC_URL`. Required for `public`. |
 | `auth.secretFile` | null or path | `null` | File holding `BETTER_AUTH_SECRET` (LoadCredential). |
 | `auth.agentJwtSecretFile` | null or path | `null` | File holding `PAPERCLIP_AGENT_JWT_SECRET` (LoadCredential). When `null`, a secret is generated once into `/var/lib/paperclip/instances/default/secrets/` (mode 0600) and reused. |
-| `auth.disableSignUp` | bool | `false` | `PAPERCLIP_AUTH_DISABLE_SIGN_UP`. Set after the first admin exists. |
+| `auth.disableSignUp` | bool | `true` | `PAPERCLIP_AUTH_DISABLE_SIGN_UP`. The admin is provisioned, so sign-up stays off. ([#25](https://github.com/lcleveland/snow-agency/issues/25)) |
+| `auth.admin.email` | str | `"admin@paperclip.local"` | Admin that `paperclip-admin.service` creates and makes instance admin (authenticated mode). |
+| `auth.admin.name` | null or str | `null` | Display name; `null` means the email. |
+| `auth.admin.passwordFile` | null or path | `null` | Initial admin password (LoadCredential `admin-password`), used only at creation. Not under `/nix/store`. When `null`, generated into `/var/lib/paperclip/instances/default/secrets/admin-password` (0600, `O_EXCL`, reused). |
 | `environmentFiles` | list of path | `[]` | systemd `EnvironmentFile=`s. Provider keys go here. |
 | `environment` | attrs of str | module defaults via `mkDefault` | Generic env passthrough, e.g. `PAPERCLIP_DB_BACKUP_ENABLED = "false"`, `HERMES_WRITE_SAFE_ROOT`. |
 | `database.createLocally` | bool | `true` | Provision a local PostgreSQL DB with peer auth. |
@@ -195,6 +198,8 @@ Hardening **on**: `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`,
 Hardening **off** (deliberately unset): `MemoryDenyWriteExecute` (V8 JIT), `SystemCallFilter`, `RestrictNamespaces`, `PrivateUsers` (agent sandboxes need namespaces).
 
 Writes outside `/var/lib/paperclip` need operator-set `ReadWritePaths` (see [Assertions and warnings](#assertions-and-warnings)).
+
+`paperclip-admin.service` (authenticated mode only; see [Credentials and admin bootstrap](#credentials-and-admin-bootstrap)): `Type=oneshot`, no `RemainAfterExit`, `Before=` and `PartOf=paperclip.service`, `WantedBy=paperclip.service`; the server's `after`/`wants`/`requires`, environment (plus `PAPERCLIP_ADMIN_EMAIL`, `PAPERCLIP_ADMIN_NAME`, and, without `passwordFile`, `PAPERCLIP_ADMIN_PASSWORD_FILE` + `PAPERCLIP_ADMIN_PASSWORD_GENERATE=1`), `EnvironmentFile`, user, state dir and hardening. `LoadCredential`: the server's plus `admin-password` when `auth.admin.passwordFile` is set. `ExecStart`: the same credential exports as the server's wrapper, then `node nix/provision-admin.mjs <package.deps>/node_modules/@paperclipai/server/dist`.
 
 ## Database
 
@@ -307,14 +312,20 @@ Secrets:
 - UI-driven logins: claude `setup-token`, codex and grok `--device-auth`.
 - One-time logins as the service user: gemini, cursor, kimi, hermes (nous): `sudo -u paperclip -H <cli> login`. Docs prefer API keys for gemini and cursor.
 
-Admin bootstrap (never automatic):
+Admin bootstrap (automatic in `authenticated` mode; [#25](https://github.com/lcleveland/snow-agency/issues/25)):
 
-- `paperclip-cli`: a root-only wrapper (in `environment.systemPackages`) that runs the package's `paperclipai` CLI as `paperclip` with the unit's environment and credentials.
-- `local_trusted`: no login; loopback only.
-- `authenticated` + `private`: the first browser user to sign in claims admin (`POST /api/bootstrap/claim`). Keep the instance unreachable by others until then. Then set `auth.disableSignUp = true`.
-- `authenticated` + `public`: `paperclip-cli auth bootstrap-ceo` prints an invite URL.
+- `paperclip-admin.service` runs before the server, so the port is closed while it works (no claim race, and the server creates no board-claim challenge and logs no claim URL). It:
+  1. applies pending migrations (as the server's auto-apply does);
+  2. creates `auth.admin.email` if missing, through its own better-auth instance with sign-up enabled (the server's flag is untouched), with the password from the `admin-password` credential or the generated file;
+  3. if the user is not an instance admin: no admins → `claimFirstInstanceAdmin`; `local-board` the only admin → upstream board claim (local-board loses admin, the user owns every company; logged); otherwise `promoteInstanceAdmin`. Never demotes anyone.
+- Idempotent and additive. The password is set only at creation (rotate in the UI); an email change adds an admin and keeps the old one; sessions are never invalidated.
+- The password never appears in argv, env or logs. The script exits non-zero on any error.
+- Fail-open: the server only `Wants` the unit, so it starts even if provisioning fails.
+- The script imports internal dist modules of the pinned package; upgrades can break it (a VM test is advised, post-MVP).
+- `local_trusted`: no login; only processes running as `paperclip` can use the board (the UI returns 403 to everyone else). Warned, not asserted.
+- `paperclip-cli`: a root-only wrapper (in `environment.systemPackages`) that runs the package's `paperclipai` CLI as `paperclip` with the unit's environment and credentials. In authenticated mode its API commands need a login or a board key.
 - `paperclip-cli` sets `PAPERCLIP_CONFIG` to a secret-free store `config.json` used **only by the CLI**: `$meta {version: 1, updatedAt, source: "configure"}`, `database.mode = "postgres"`, `logging.mode = "file"`, `server.deploymentMode = "authenticated"`, `exposure = "private"`. It exports `DATABASE_URL` and `PAPERCLIP_PUBLIC_URL` (env wins over the file) and runs via `runuser -u paperclip` (peer auth). The server still runs without a config.json. `bootstrap-ceo` writes to the DB directly. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
-- Switching `local_trusted` → `authenticated`: the server logs a one-time `/board-claim/<token>?code=<code>` URL to the journal.
+- Manual fallback: a host that ran `local_trusted` with `local-board` as the only admin and no provisioning logs a one-time `BOARD CLAIM REQUIRED … /board-claim/<token>?code=<code>` URL to the journal (`/api/bootstrap/claim` returns 409 there); or `paperclip-cli auth bootstrap-ceo --force` prints an invite URL.
 
 ## Assertions and warnings
 
@@ -329,10 +340,13 @@ Assertions (evaluation fails):
 5. `database.createLocally` ⇒ `services.postgresql.package` version ≥ 15. Message advises setting the package; the module never sets it.
 6. For every enabled adapter that has a `package` option: `package != null` (covers `grok_local` and `kimi_local`).
 7. `environment` sets neither `PAPERCLIP_ADAPTERS` nor `PAPERCLIP_RUNNER_BINARY`.
+8. File options (`auth.secretFile`, `auth.agentJwtSecretFile`, `database.urlFile`, `environmentFiles`, `auth.admin.passwordFile`) are not Nix path literals.
+9. `auth.admin.passwordFile` is not under `/nix/store`.
 
 Warnings (`warnings`, evaluation continues):
 
 1. `systemd.services.paperclip.serviceConfig.ReadWritePaths` includes `/`, `/etc`, `/home`, `/root` or `/run`.
+2. `deploymentMode == "local_trusted"`: only processes running as `paperclip` can use the board; the UI returns 403 for everyone else.
 
 Not asserted: `authenticated` ⇒ `auth.secretFile != null`. The server uses `BETTER_AUTH_SECRET ?? PAPERCLIP_AGENT_JWT_SECRET`, and the latter is always present. Docs: losing the state dir regenerates secrets and invalidates sessions. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 
@@ -346,7 +360,7 @@ Files and required content:
 
 - What it is; x86_64-linux only; no binary cache (every consumer builds the FOD from the npm registry).
 - Flake input snippet, `nixosModules.default` import, `allowUnfreePredicate` for `paperclip` (+ `claude-code`, `cursor-cli` when enabled).
-- Minimal `local_trusted` example; `authenticated` example with `auth.secretFile`, `publicUrl`.
+- Minimal example (authenticated by default, nothing else to run) and how to read the generated admin password; `authenticated` + `public` example with `auth.secretFile`, `publicUrl`.
 - Options reference (the table above).
 - Following `hermes-agent` only at or above the minimum tag.
 - npm/Node drift: a consumer nixpkgs with a different Node can cause a loud FOD hash mismatch; what to do.
@@ -360,6 +374,7 @@ Files and required content:
 - Use dedicated, spend-capped provider keys.
 - Never add `paperclip` to the `docker` group. Never give it `ReadWritePaths` on home or secret paths.
 - Run one instance per trust domain.
+- Admin provisioning runs before the port opens (closes the first-admin claim race); fail-open if it fails; it depends on internal Paperclip APIs; the generated admin password is readable by every agent; the journal's board-claim URL (manual fallback) is usable by anyone who can read the journal. Without `auth.secretFile`, sessions are signed with the agent JWT secret.
 - Disabled adapters are not a security boundary (types are hidden, code still ships; existing agents keep the type).
 - Per-agent `adapterConfig` (`command`, `agentCommand`, `env`) can bypass the Nix pin by operator choice.
 - Unit hardening summary, and which settings are off and why.
@@ -396,13 +411,13 @@ Files and required content:
 - External role must own its DB, or `pg_trgm`/`fuzzystrmatch` must already exist.
 - GC old store paths after upgrades.
 - Repos outside the StateDirectory need `ReadWritePaths`, `git safe.directory` and `paperclip` ownership.
-- Admin bootstrap flows and `paperclip-cli`.
+- Admin bootstrap: what `paperclip-admin` does, reading the generated password, fail-open, upgrades, manual fallback (board-claim URL, `bootstrap-ceo`), and `paperclip-cli`.
 
 ## MVP acceptance checklist
 
 Sources: [map #1, Not yet specified](https://github.com/lcleveland/snow-agency/issues/1), [Hermes local (#9)](https://github.com/lcleveland/snow-agency/issues/9) section 5, [Engines (#8)](https://github.com/lcleveland/snow-agency/issues/8), [Packaging (#4)](https://github.com/lcleveland/snow-agency/issues/4).
 
-Run on a real x86_64 NixOS host with the module enabled, `local_trusted`, local DB, and the adapters under test enabled. Record each result in the build ticket. `U` = `systemctl show paperclip -p MainPID --value`.
+Run on a real x86_64 NixOS host with the module enabled, default `authenticated` mode, local DB, and the adapters under test enabled. Record each result in the build ticket. `U` = `systemctl show paperclip -p MainPID --value`.
 
 1. **Build reproduces.** `nix build .#paperclip` then `nix build .#paperclip.deps --rebuild` succeeds (same hash).
 2. **`--ignore-scripts` gaps.** List packages with install scripts and judge each:
@@ -423,7 +438,7 @@ Run on a real x86_64 NixOS host with the module enabled, `local_trusted`, local 
 12. **Codex login reaches per-agent `CODEX_HOME`.** Do the UI device login for a codex agent; `ls /var/lib/paperclip/instances/default/companies/*/agents/*/codex-home/auth.json` shows the file for that agent.
 13. **nixpkgs gemini supports `--acp`.** `<gemini> --help | grep -- --acp`; a `gemini_local` task completes on the default ACP engine.
 14. **Codex sandbox under the unit.** A codex task that runs a shell command succeeds under `NoNewPrivileges=true` and an empty capability set (no bwrap/namespace errors in the run log).
-15. **CLI bootstrap in authenticated mode.** With `deploymentMode = "authenticated"`, `sudo paperclip-cli auth bootstrap-ceo` passes config-schema validation and prints an invite URL.
+15. **Admin provisioning.** After the first `nixos-rebuild switch`: `systemctl show paperclip-admin -p Result` → `success`; `journalctl -u paperclip-admin -b` shows the user created and made admin, and no password; `journalctl -u paperclip -b | grep -c 'BOARD CLAIM'` → 0; signing in on `http://127.0.0.1:3100` with `sudo cat /var/lib/paperclip/instances/default/secrets/admin-password` works. `systemctl restart paperclip` re-runs provisioning first with no change. `sudo paperclip-cli auth bootstrap-ceo` still passes config-schema validation and prints an invite URL.
 
 ## Out of scope
 
