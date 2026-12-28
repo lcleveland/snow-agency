@@ -32,6 +32,10 @@ let
   cases = import ./cases.nix {
     inherit lib is eq asserts clean warns;
     hermesMinimal = flake.inputs.hermes-agent.packages.x86_64-linux.minimal; # spec default, independent of the module
+    # nix/hermes.nix with the patchelf version faked to v
+    hermesWithPatchelf = v:
+      let hp = flake.inputs.hermes-agent.inputs.nixpkgs.legacyPackages.x86_64-linux;
+      in import ../nix/hermes.nix { inherit lib; inherit (flake.inputs) hermes-agent; hp = hp // { patchelf = hp.patchelf // { version = v; }; }; };
   };
 
   run = name: case:

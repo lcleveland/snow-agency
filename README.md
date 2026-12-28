@@ -60,8 +60,8 @@ inputs = {
   `minimal`, so enabling `hermes_local` fails to evaluate. Use release tags only.
 - Calendar tags `v2026.*` are **older** than `v0.21.6` … `v1.1.1`, even though they sort higher.
 - `hermes --version` prints `v0.0.0`; check the tag in your `flake.lock`, not the binary.
-- Hermes `minimal` is built with a narrow `patchelf` override while nixpkgs' `patchelf` is ≥ 0.19.3
-  (upstream applies one patch twice). Closure size is about 1.7 GiB.
+- Hermes `minimal` is built with a narrow `patchelf` override unless nixpkgs' `patchelf` is exactly 0.19.2
+  (upstream applies a patch that only fits 0.19.2: newer versions already contain it, older ones reject it). Closure size is about 1.7 GiB.
 
 ## Examples
 

@@ -1,6 +1,6 @@
 # Each case: config = module config merged over a base with enable = true; check = config -> [ result ].
 # Expected values are literals from docs/spec.md, not recomputed from the module.
-{ lib, is, eq, asserts, clean, warns, hermesMinimal }:
+{ lib, is, eq, asserts, clean, warns, hermesMinimal, hermesWithPatchelf }:
 let
   svc = c: c.systemd.services.paperclip;
   sc = c: (svc c).serviceConfig;
@@ -340,13 +340,22 @@ in
     config.services.paperclip.adapters.hermes_local.enable = true;
     check = c: [
       (clean c)
-      # patchelf in our nixpkgs is >= 0.19.3, so the default is minimal rebuilt with a no-op patchelf patch
+      # patchelf in our nixpkgs is not 0.19.2, so the default is minimal rebuilt with a no-op patchelf patch
       (eq "hermes_local default package is a hermes minimal" (lib.getName hermesMinimal) (lib.getName c.services.paperclip.adapters.hermes_local.package))
       (is "hermes_local default package is not upstream minimal" (hermesMinimal.drvPath != c.services.paperclip.adapters.hermes_local.package.drvPath))
       (is "hermes package on PATH" (lib.elem c.services.paperclip.adapters.hermes_local.package.drvPath (map (p: p.drvPath) (svc c).path)))
       (eq "HERMES_HOME" "/var/lib/paperclip/.hermes" (env c).HERMES_HOME)
       (eq "ollama untouched" false c.services.ollama.enable)
       (eq "adapters file" [ { adapterType = "hermes_local"; enabled = true; } ] (builtins.fromJSON (adaptersJson c)))
+    ];
+  };
+  # Upstream's patchelf patch only applies to 0.19.2; every other version gets the no-op override (#24).
+  hermesPatchelfGate = {
+    config = { };
+    check = _: [
+      (is "patchelf 0.15.2: override" ((hermesWithPatchelf "0.15.2").drvPath != hermesMinimal.drvPath))
+      (eq "patchelf 0.19.2: upstream minimal" hermesMinimal.drvPath (hermesWithPatchelf "0.19.2").drvPath)
+      (is "patchelf 0.19.3: override" ((hermesWithPatchelf "0.19.3").drvPath != hermesMinimal.drvPath))
     ];
   };
   # Docs examples (README.md, docs/*.md): evaluated verbatim from the markdown.
