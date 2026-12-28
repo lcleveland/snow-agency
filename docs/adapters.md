@@ -63,6 +63,12 @@ therefore use the host's Ollama. Don't pick a "Local endpoint" connection for th
 `paperclip/<model>`, which the test rejects. After a rebuild, clear the site data in the browser, because `/assets`
 is cached as immutable under unchanged file names.
 
+The adapter was written for OpenCode 1.18, but the module ships the newest nixpkgs OpenCode (2.x). The package
+patches the adapter for 2.x: `run --standalone` replaces the removed `--dir` (the working directory comes from
+`cwd`/`PWD`), and a variant is sent as `--model provider/model#variant`. `--standalone` gives each run a private
+server instead of a shared per-user one that would keep the first run's config
+([#32](https://github.com/lcleveland/snow-agency/issues/32)).
+
 Ollama serves its default context (observed 32K) regardless of the model's maximum. If agents lose track of long
 tasks, raise it with `services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH = "65536";`.
 

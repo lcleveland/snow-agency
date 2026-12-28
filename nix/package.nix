@@ -46,6 +46,15 @@ let
         'v=ke??k?.aiConnection,' \
         'v=o==="opencode_local"&&!/^(anthropic|openai|google|openrouter|xai)\//.test(C)&&C.includes("/")?void 0:ke??k?.aiConnection,'
 
+      # The adapter targets OpenCode 1.18; nixpkgs ships 2.x (#32): no `run --dir`/`--variant`,
+      # and a shared per-user server that would outlive each run's private XDG config.
+      O=node_modules/@paperclipai/adapter-opencode-local/dist/server/execute.js
+      substituteInPlace $O \
+        --replace-fail 'args.push("--model", model);' 'args.push("--model", variant ? `''${model}#''${variant}` : model);' \
+        --replace-fail 'args.push("--variant", variant);' ';' \
+        --replace-fail 'args.push("--dir", effectiveExecutionCwd);' 'args.push("--standalone");' \
+        --replace-fail 'stdin: prompt,' 'stdin: prompt, env: { ...preparedRuntimeConfig.env, PWD: cwd },'
+
       # Prune vendored CLIs in every copy (top level and nested); nixpkgs provides them.
       for nm in node_modules node_modules/@paperclipai/server/node_modules; do
         rm -rf $nm/@anthropic-ai/claude-agent-sdk-linux-x64/claude \
@@ -68,7 +77,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-CljGDCkyLyvtv3+SEGisfKHIZBGDEwkJzErFjvZNAZA=";
+    outputHash = "sha256-7gHm5wNLB0LLxJRxPci74jIZiBnfru+EV1n2LoBjKH8=";
     passthru = { inherit npm; }; # update.sh regenerates the lock with this npm
   };
 in
