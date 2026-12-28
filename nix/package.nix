@@ -36,6 +36,16 @@ let
         'async function localClaudeAcpVersionMismatch(config, readBundledVersion = readBundledClaudeCodeVersion) {' \
         'async function localClaudeAcpVersionMismatch(config, readBundledVersion = readBundledClaudeCodeVersion) { return null;'
 
+      # Usage-billed Claude seats: with PAPERCLIP_CLAUDE_USAGE_BILLED=1, browser-login runs record Claude Code's
+      # reported cost as subscription usage charges instead of $0 (#36).
+      C=node_modules/@paperclipai/adapter-claude-local/dist/server
+      substituteInPlace $C/execute.js --replace-fail \
+        'return hasNonEmptyEnvValue(env, "ANTHROPIC_API_KEY") ? "api" : "subscription";' \
+        'return hasNonEmptyEnvValue(env, "ANTHROPIC_API_KEY") ? "api" : env.PAPERCLIP_CLAUDE_USAGE_BILLED === "1" ? "subscription_overage" : "subscription";'
+      substituteInPlace $C/acp-billing.js --replace-fail \
+        '            : "subscription";' \
+        '            : readEnvValue("PAPERCLIP_CLAUDE_USAGE_BILLED") === "1" ? "subscription_overage" : "subscription";'
+
       # OpenCode models outside the managed providers (ollama/…) run on the module's
       # OPENCODE_CONFIG_CONTENT, so the UI must not demand an AI connection (#31).
       A=node_modules/@paperclipai/server/ui-dist/assets
@@ -77,7 +87,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-7gHm5wNLB0LLxJRxPci74jIZiBnfru+EV1n2LoBjKH8=";
+    outputHash = "sha256-F5Q9Yjdm4tJpiP9jJMV92S1Umjl1wva049zPfuolsyI=";
     passthru = { inherit npm; }; # update.sh regenerates the lock with this npm
   };
 in
