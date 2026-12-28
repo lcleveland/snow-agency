@@ -180,6 +180,10 @@ in
       default = null;
       description = "Absolute path (a string, not a Nix path literal) of a file holding `BETTER_AUTH_SECRET`, loaded with LoadCredential.";
     };
+    claudeUsageBilled = lib.mkEnableOption ''
+      recording Claude Code's reported cost for browser-login (subscription) Claude runs as subscription
+      usage charges, which count toward budgets. Only correct when the Claude account bills all usage at API
+      list rates (usage-based Enterprise); on Pro/Max or seats with included usage it overstates spend (#36)'';
     auth.disableSignUp = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -311,6 +315,8 @@ in
       # shortcut: newest major named by hand, bump to _20 when nixpkgs adds it.
     } // lib.optionalAttrs (!db.createLocally) {
       PAPERCLIP_PG_DUMP_PATH = "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump";
+    } // lib.optionalAttrs cfg.claudeUsageBilled {
+      PAPERCLIP_CLAUDE_USAGE_BILLED = "1";
     } // lib.optionalAttrs (cfg.adapters.opencode_local.enable && ollama.enable) {
       # Inline OpenCode provider so Add Agent lists every pulled Ollama model as ollama/<name>; only OpenCode reads it.
       OPENCODE_CONFIG_CONTENT = builtins.toJSON {

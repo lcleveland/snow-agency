@@ -121,3 +121,12 @@ sudo paperclip-cli auth bootstrap-ceo
 ```
 
 `environmentFiles` are sourced as shell, so keep them to plain `KEY=value` lines.
+
+## Costs (Audit → Costs)
+
+- A flat monthly seat or plan fee goes in **Subscriptions → View details → Edit price**.
+- Browser-login Claude runs are recorded at $0 by default. If your Claude account bills all usage at API rates
+  (usage-based Enterprise), set `services.paperclip.claudeUsageBilled = true;`. New runs then record Claude Code's
+  reported cost (a list-price estimate) as subscription usage charges, which count toward budgets. Leave it off
+  for Pro/Max, or for seats that include usage before extra usage, where it overstates spend
+  ([#36](https://github.com/lcleveland/snow-agency/issues/36)).
