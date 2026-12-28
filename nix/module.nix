@@ -349,6 +349,7 @@ in
 
       environment = {
         HOME = stateDir;
+        SHELL = "${pkgs.bash}/bin/bash"; # agent shell tools read $SHELL; systemd sets it to the user's nologin (#33)
         PAPERCLIP_HOME = stateDir;
         PAPERCLIP_INSTANCE_ID = "default";
         PAPERCLIP_DEPLOYMENT_MODE = cfg.deploymentMode;

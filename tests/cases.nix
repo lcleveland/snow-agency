@@ -56,7 +56,7 @@ in
         PGHOST = "/run/postgresql";
         PGUSER = "paperclip";
         PAPERCLIP_PG_DUMP_PATH = "${c.services.postgresql.package}/bin/pg_dump";
-      } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" "PAPERCLIP_ADAPTERS_FILE" ]))
+      } (removeAttrs (env c) [ "PATH" "LOCALE_ARCHIVE" "TZDIR" "PAPERCLIP_ADAPTERS_FILE" "SHELL" ]))
       (is "no PAPERCLIP_CONFIG" (!(env c) ? PAPERCLIP_CONFIG))
       (is "git on PATH" (lib.any (p: lib.getName p == "git") (svc c).path))
       (is "node on PATH" (lib.any (p: lib.getName p == "nodejs") (svc c).path))
@@ -430,6 +430,10 @@ in
   opencodeOllamaCustomHost = {
     config.services = { paperclip.adapters.opencode_local.enable = true; ollama = { enable = true; host = "10.0.0.5"; }; };
     check = c: [ (eq "baseURL" "http://10.0.0.5:11434/v1" (builtins.fromJSON (env c).OPENCODE_CONFIG_CONTENT).provider.ollama.options.baseURL) ];
+  };
+  agentShell = {
+    config = { };
+    check = c: [ (eq "SHELL is bash" "bash" (baseNameOf (env c).SHELL)) ];
   };
   opencodeOllamaIpv6Host = {
     config.services = { paperclip.adapters.opencode_local.enable = true; ollama = { enable = true; host = "::1"; }; };
