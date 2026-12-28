@@ -19,6 +19,17 @@
         system = "x86_64-linux";
         config.allowUnfreePredicate = p: lib.getName p == "paperclip";
       };
+      # Built here, not in the module: hermes is built with this flake's nixpkgs (follows), not the host's pkgs.
+      hermes =
+        let
+          hp = nixpkgs.legacyPackages.x86_64-linux;
+          minimal = hermes-agent.packages.x86_64-linux.minimal;
+          # No-op patchelf.overrideAttrs: nix/pm-packages.nix's patch is already in patchelf >= 0.19.3.
+          patchelf = hp.patchelf // { overrideAttrs = _: hp.patchelf; };
+          pmPackages = lib.filterAttrs (_: lib.isDerivation) (hp.callPackage "${hermes-agent}/nix/pm-packages.nix" { inherit patchelf; });
+        in
+        # shortcut: overrides hermes internals, drop once upstream gates the patchelf patch on patchelf version.
+        if lib.versionAtLeast hp.patchelf.version "0.19.3" then minimal.override { inherit pmPackages; } else minimal;
     in
     {
       packages.x86_64-linux = rec {
@@ -27,7 +38,7 @@
       };
       overlays.default = final: _: { paperclip = final.callPackage ./nix/package.nix { }; };
       nixosModules = rec {
-        paperclip = lib.modules.importApply ./nix/module.nix { inherit hermes-agent; };
+        paperclip = lib.modules.importApply ./nix/module.nix { inherit hermes; };
         default = paperclip;
       };
     };

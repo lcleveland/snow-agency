@@ -1,5 +1,5 @@
-# Applied by flake.nix (lib.modules.importApply) with the flake's hermes-agent input.
-{ hermes-agent }:
+# Applied by flake.nix (lib.modules.importApply) with hermes-agent's minimal package (patchelf-fixed there).
+{ hermes }:
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.paperclip;
@@ -95,7 +95,7 @@ let
     opencode_local = adapterPkg pkgs.opencode "pkgs.opencode";
     pi_local = adapterPkg pkgs.pi-coding-agent "pkgs.pi-coding-agent";
     cursor = adapterPkg cursorAgent "pkgs.cursor-cli wrapped to expose bin/agent";
-    hermes_local = adapterPkg hermes-agent.packages.x86_64-linux.minimal "inputs.hermes-agent.packages.x86_64-linux.minimal";
+    hermes_local = adapterPkg hermes "inputs.hermes-agent.packages.x86_64-linux.minimal (patchelf-fixed, see flake.nix)";
     cursor_cloud = null;
     hermes_gateway = null;
     openclaw_gateway = null;
