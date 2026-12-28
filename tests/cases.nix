@@ -451,24 +451,27 @@ in
   browserOff = {
     config = { };
     check = c: [
-      (is "no browser MCP config" (!c.environment.etc ? "paperclip/browser-mcp.json"))
-      (is "no browser wrapper on PATH" (!lib.any (p: lib.getName p == "paperclip-browser-mcp") (svc c).path))
+      (is "no browser unit" (!c.systemd.services ? paperclip-browser))
       (is "no login script" (!lib.any (p: lib.getName p == "paperclip-browser-login") c.environment.systemPackages))
     ];
   };
   browser = {
-    config.services.paperclip.browser.enable = true;
+    config.services.paperclip.browser = { enable = true; port = 8940; };
     check = c: let
-      mcp = lib.findFirst (p: lib.getName p == "paperclip-browser-mcp") null (svc c).path;
-      login = lib.findFirst (p: lib.getName p == "paperclip-browser-login") null c.environment.systemPackages;
+      u = c.systemd.services.paperclip-browser;
+      start = builtins.readFile u.serviceConfig.ExecStart;
+      login = builtins.readFile "${lib.findFirst (p: lib.getName p == "paperclip-browser-login") null c.environment.systemPackages}/bin/paperclip-browser-login";
     in [
-      (is "browser wrapper on PATH" (mcp != null))
-      (eq "MCP config" { mcpServers.browser.command = "${mcp}/bin/paperclip-browser-mcp"; }
-        (builtins.fromJSON (builtins.unsafeDiscardStringContext c.environment.etc."paperclip/browser-mcp.json".text)))
-      (contains "persistent profile" "PLAYWRIGHT_MCP_USER_DATA_DIR=/var/lib/paperclip/browser" (builtins.readFile "${mcp}/bin/paperclip-browser-mcp"))
-      (contains "login is root-only" "must be run as root" (builtins.readFile "${login}/bin/paperclip-browser-login"))
-      (contains "login uses the profile" "--user-data-dir=/var/lib/paperclip/browser" (builtins.readFile "${login}/bin/paperclip-browser-login"))
-      (contains "DevTools on loopback" "--remote-debugging-address=127.0.0.1" (builtins.readFile "${login}/bin/paperclip-browser-login"))
+      (eq "User" "paperclip" u.serviceConfig.User)
+      (eq "same hardening as the server" (sc c).ProtectHome u.serviceConfig.ProtectHome)
+      (is "no provider keys in the browser unit" (!u.serviceConfig ? EnvironmentFile))
+      (contains "persistent profile" "PLAYWRIGHT_MCP_USER_DATA_DIR=/var/lib/paperclip/browser" start)
+      (contains "loopback port" "--host 127.0.0.1 --port 8940" start)
+      (contains "one shared browser" "--shared-browser-context" start)
+      (contains "login is root-only" "must be run as root" login)
+      (contains "login stops the service" "systemctl stop paperclip-browser.service" login)
+      (contains "login restarts it" "trap 'systemctl start paperclip-browser.service' EXIT" login)
+      (contains "DevTools on loopback" "--remote-debugging-address=127.0.0.1" login)
     ];
   };
   persistedPathsLocalDb = {
