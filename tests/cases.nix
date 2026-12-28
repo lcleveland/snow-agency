@@ -61,6 +61,7 @@ in
       (is "git on PATH" (lib.any (p: lib.getName p == "git") (svc c).path))
       (is "node on PATH" (lib.any (p: lib.getName p == "nodejs") (svc c).path))
       (is "python3 on PATH for the browser sign-in PTY bridge" (lib.any (p: lib.getName p == "python3-minimal") (svc c).path))
+      (is "curl and jq on PATH for the Paperclip skills" (lib.all (n: lib.any (p: lib.getName p == n) (svc c).path) [ "curl" "jq" ]))
       (contains "systemd (systemd-notify) on PATH" "systemd" (env c).PATH)
       # unit
       (eq "Type" "notify" (sc c).Type)
