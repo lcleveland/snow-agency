@@ -19,10 +19,10 @@
         system = "x86_64-linux";
         config.allowUnfreePredicate = p: lib.getName p == "paperclip";
       };
-      # Built here, not in the module: hermes is built with this flake's nixpkgs (follows), not the host's pkgs.
+      # Built here, not in the module: hermes is built with its own nixpkgs input (ours via follows), not the host's pkgs.
       hermes =
         let
-          hp = nixpkgs.legacyPackages.x86_64-linux;
+          hp = hermes-agent.inputs.nixpkgs.legacyPackages.x86_64-linux; # same set minimal was built with, even if a consumer redirects the follows
           minimal = hermes-agent.packages.x86_64-linux.minimal;
           # No-op patchelf.overrideAttrs: nix/pm-packages.nix's patch is already in patchelf >= 0.19.3.
           patchelf = hp.patchelf // { overrideAttrs = _: hp.patchelf; };

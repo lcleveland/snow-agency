@@ -238,6 +238,27 @@ in
     config = { pkgs, ... }: { services.postgresql.package = pkgs.postgresql_15 // { version = "14.9"; }; };
     check = c: [ (asserts ".*PostgreSQL >= 15.*Set services.postgresql.package.*" c) ];
   };
+  # Local pg_dump is fixed (not mkDefault) but `environment` still overrides it.
+  dbLocalPgDumpOverride = {
+    config.services.paperclip.environment.PAPERCLIP_PG_DUMP_PATH = "/opt/pg_dump";
+    check = c: [ (clean c) (eq "override" "/opt/pg_dump" (env c).PAPERCLIP_PG_DUMP_PATH) ];
+  };
+  # File options reject Nix path literals (absolute literals here, so nothing needs to exist).
+  pathLiteralSecretFile = {
+    config.services.paperclip.auth.secretFile = /run/secrets/auth;
+    check = c: [ (asserts ".*auth.secretFile must be absolute path strings.*not Nix path literals.*" c) ];
+  };
+  pathLiteralJwtAndUrl = {
+    config.services.paperclip = {
+      auth.agentJwtSecretFile = /run/secrets/jwt;
+      database = { createLocally = false; urlFile = /run/secrets/db-url; };
+    };
+    check = c: [ (asserts ".*auth.agentJwtSecretFile, services.paperclip.database.urlFile must be.*" c) ];
+  };
+  pathLiteralEnvironmentFiles = {
+    config.services.paperclip.environmentFiles = [ /run/secrets/extra.env ];
+    check = c: [ (asserts ".*environmentFiles must be absolute path strings.*" c) ];
+  };
 
   # Assertion 1
   localTrustedNonLoopback = {

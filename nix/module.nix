@@ -42,13 +42,15 @@ let
     if [ "$(id -u)" -ne 0 ]; then echo "paperclip-cli: must be run as root" >&2; exit 1; fi
     set -a
     ${lib.toShellVars config.systemd.services.paperclip.environment}
-    # shortcut: sourced as shell, which covers plain KEY=value systemd EnvironmentFile lines only.
+    # shortcut: sourced as shell, so quoting, `$` expansion and line continuations differ from systemd's
+    # EnvironmentFile parser; fine for plain KEY=value lines, parse like systemd if users need more.
+    # (No `-` optional-file prefix to handle: types.path rejects it.)
     ${lib.concatMapStrings (f: ". ${lib.escapeShellArg f}\n") cfg.environmentFiles}
     set +a
     ${exportCredentials (_: c: lib.escapeShellArg c.file)}
     ${lib.optionalString (cfg.auth.agentJwtSecretFile == null) ''
-      if [ -s ${generatedJwtSecret} ]; then
-        PAPERCLIP_AGENT_JWT_SECRET=$(< ${generatedJwtSecret})
+      if [ -s ${lib.escapeShellArg generatedJwtSecret} ]; then
+        PAPERCLIP_AGENT_JWT_SECRET=$(< ${lib.escapeShellArg generatedJwtSecret})
         export PAPERCLIP_AGENT_JWT_SECRET
       fi
     ''}
@@ -61,9 +63,9 @@ let
     set -eu
     ${exportCredentials (name: _: ''"$CREDENTIALS_DIRECTORY/${name}"'')}
     ${lib.optionalString (cfg.auth.agentJwtSecretFile == null) ''
-      f=${generatedJwtSecret}
+      f=${lib.escapeShellArg generatedJwtSecret}
       if [ ! -s "$f" ]; then
-        mkdir -p ${secretsDir}
+        mkdir -p ${lib.escapeShellArg secretsDir}
         (umask 077; head -c 48 /dev/urandom | base64 -w0 > "$f.tmp" && mv "$f.tmp" "$f")
       fi
       PAPERCLIP_AGENT_JWT_SECRET=$(< "$f")
@@ -74,14 +76,14 @@ let
   '';
 
   # Adapter toggles: type -> `package` option (null = the type has no CLI, so no option).
-  adapterPkg = default: text: lib.mkOption {
+  adapterPkg = default: defaultText: lib.mkOption {
     type = lib.types.nullOr lib.types.package;
     inherit default;
-    defaultText = lib.literalExpression text;
+    defaultText = lib.literalExpression defaultText;
     description = "CLI put on the unit `PATH`.";
   };
   # nixpkgs ships `cursor-agent`; the adapter's default command is `agent`.
-  cursorAgent = pkgs.symlinkJoin {
+  cursorCliAgent = pkgs.symlinkJoin {
     name = "cursor-agent";
     paths = [ pkgs.cursor-cli ];
     postBuild = "ln -s cursor-agent $out/bin/agent";
@@ -94,7 +96,7 @@ let
     grok_local = adapterPkg null "null";
     opencode_local = adapterPkg pkgs.opencode "pkgs.opencode";
     pi_local = adapterPkg pkgs.pi-coding-agent "pkgs.pi-coding-agent";
-    cursor = adapterPkg cursorAgent "pkgs.cursor-cli wrapped to expose bin/agent";
+    cursor = adapterPkg cursorCliAgent "pkgs.cursor-cli wrapped to expose bin/agent";
     hermes_local = adapterPkg hermes "inputs.hermes-agent.packages.x86_64-linux.minimal (patchelf-fixed, see flake.nix)";
     cursor_cloud = null;
     hermes_gateway = null;
@@ -106,6 +108,14 @@ let
   nullPackageAdapters = lib.attrNames (lib.filterAttrs (_: a: a ? package && a.package == null) enabledAdapters);
   adaptersFile = pkgs.writeText "paperclip-adapters.json"
     (builtins.toJSON (lib.mapAttrsToList (type: _: { adapterType = type; enabled = true; }) enabledAdapters));
+
+  # File options given as Nix path literals (types.path accepts them; interpolating copies them to the store).
+  pathLiteralOptions = map (o: "services.paperclip.${o.name}") (lib.filter (o: lib.any builtins.isPath o.values) [
+    { name = "auth.secretFile"; values = [ cfg.auth.secretFile ]; }
+    { name = "auth.agentJwtSecretFile"; values = [ cfg.auth.agentJwtSecretFile ]; }
+    { name = "database.urlFile"; values = [ db.urlFile ]; }
+    { name = "environmentFiles"; values = cfg.environmentFiles; }
+  ]);
 
   # Warning 1: ReadWritePaths on sensitive roots.
   rwPaths = map (p: lib.removePrefix "-" p)
@@ -237,19 +247,24 @@ in
         assertion = db.createLocally -> lib.versionAtLeast pg.package.version "15";
         message = "services.paperclip: the local database needs PostgreSQL >= 15 (migrations use NULLS NOT DISTINCT), but services.postgresql.package is ${pg.package.version}. Set services.postgresql.package (and migrate the cluster); this module never sets it.";
       }
+      {
+        assertion = pathLiteralOptions == [ ];
+        message = "services.paperclip: ${lib.concatStringsSep ", " pathLiteralOptions} must be absolute path strings (\"/run/secrets/x\"), not Nix path literals, which copy the secret into the world-readable store.";
+      }
     ];
 
     warnings = lib.optional (badRwPaths != [ ])
       "services.paperclip: ReadWritePaths includes ${lib.concatStringsSep ", " badRwPaths}; every agent can write there (see docs/trust-model.md).";
 
-    services.paperclip.environment = lib.mapAttrs (_: lib.mkDefault) {
+    services.paperclip.environment = lib.mapAttrs (_: lib.mkDefault) ({
       DATABASE_POOL_MAX = "10";
       DATABASE_DEDICATED_CONNECTION_MAX = "8";
       # A newer pg_dump dumps older servers; backup-lib falls back to its JS dumper on failure.
       # External: newest major if the consumer's nixpkgs has it (pg_dump refuses newer servers), else the default.
       # shortcut: newest major named by hand, bump to _20 when nixpkgs adds it.
-      PAPERCLIP_PG_DUMP_PATH = if db.createLocally then "${pg.package}/bin/pg_dump" else "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump";
-    };
+    } // lib.optionalAttrs (!db.createLocally) {
+      PAPERCLIP_PG_DUMP_PATH = "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump";
+    });
 
     services.postgresql = lib.mkIf db.createLocally {
       enable = true;
@@ -294,6 +309,7 @@ in
         DATABASE_URL = "postgres:///${db.name}";
         PGHOST = "/run/postgresql";
         PGUSER = db.user;
+        PAPERCLIP_PG_DUMP_PATH = "${pg.package}/bin/pg_dump"; # fixed here; mkDefault only for external
       } // lib.optionalAttrs (cfg.publicUrl != null) {
         PAPERCLIP_PUBLIC_URL = cfg.publicUrl;
       } // cfg.environment;
