@@ -124,6 +124,21 @@ let
     http = null;
   };
   enabledAdapters = lib.filterAttrs (_: a: a.enable) cfg.adapters;
+  # OpenCode on Ollama: wrap `opencode` so each run sees the context Ollama serves, not the model's native max.
+  opencodeOllamaLimits = pkg: pkgs.writeTextFile {
+    name = "opencode-ollama-limits";
+    destination = "/bin/opencode";
+    executable = true;
+    text = ''
+      #!${pkgs.runtimeShell}
+      OLLAMA_URL=${lib.escapeShellArg "http://${ollamaHost}:${toString ollama.port}"}
+      OLLAMA_DEFAULT_CONTEXT=${lib.escapeShellArg (ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH or "")}
+      OPENCODE_BIN=${lib.getExe' pkg "opencode"}
+      PATH=${lib.makeBinPath [ pkgs.curl pkgs.jq ]}:$PATH
+      source ${./opencode-ollama-limits.sh}
+    '';
+  };
+  adapterPath = type: a: if type == "opencode_local" && ollama.enable && a.package != null then opencodeOllamaLimits a.package else a.package or null;
   nullPackageAdapters = lib.attrNames (lib.filterAttrs (_: a: a ? package && a.package == null) enabledAdapters);
   adaptersFile = pkgs.writeText "paperclip-adapters.json"
     (builtins.toJSON (lib.mapAttrsToList (type: _: { adapterType = type; enabled = true; }) enabledAdapters));
@@ -362,7 +377,7 @@ in
       # python3Minimal: browser sign-in (Connect a model) spawns `python3 -u -c <pty bridge>`; stdlib only.
       # curl, jq: the bundled Paperclip skills call the API with them (#34).
       path = [ cfg.package.nodejs pkgs.git pkgs.python3Minimal pkgs.curl pkgs.jq ]
-        ++ lib.filter (p: p != null) (lib.mapAttrsToList (_: a: a.package or null) enabledAdapters);
+        ++ lib.filter (p: p != null) (lib.mapAttrsToList adapterPath enabledAdapters);
 
       environment = {
         HOME = stateDir;
