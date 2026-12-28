@@ -122,6 +122,19 @@ sudo paperclip-cli auth bootstrap-ceo
 
 `environmentFiles` are sourced as shell, so keep them to plain `KEY=value` lines.
 
+## Impermanence
+
+On a host whose root is wiped at boot, persist `services.paperclip.persistedPaths`: `/var/lib/paperclip`
+(instance config, generated secrets, backups, agent workspaces) and, with the local database, the PostgreSQL
+data dir. The module only reports the list; wire it into your persistence setup:
+
+```nix
+environment.persistence."/persist".directories = config.services.paperclip.persistedPaths;
+```
+
+If `/var` is mounted `noexec`, agent tools that run binaries from `$HOME` (`/var/lib/paperclip`) can fail. A
+bind mount from an exec-capable `/persist` avoids this.
+
 ## Costs (Audit → Costs)
 
 - A flat monthly seat or plan fee goes in **Subscriptions → View details → Edit price**.
