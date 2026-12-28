@@ -61,6 +61,7 @@ in
       (is "no PAPERCLIP_CONFIG" (!(env c) ? PAPERCLIP_CONFIG))
       (is "git on PATH" (lib.any (p: lib.getName p == "git") (svc c).path))
       (is "node on PATH" (lib.any (p: lib.getName p == "nodejs") (svc c).path))
+      (is "python3 on PATH for the browser sign-in PTY bridge" (lib.any (p: lib.getName p == "python3-minimal") (svc c).path))
       (contains "systemd (systemd-notify) on PATH" "systemd" (env c).PATH)
       # unit
       (eq "Type" "notify" (sc c).Type)

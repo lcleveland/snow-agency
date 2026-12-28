@@ -335,7 +335,8 @@ in
       after = [ "network-online.target" ] ++ lib.optional db.createLocally "postgresql.target";
       wants = [ "network-online.target" ];
       requires = lib.optional db.createLocally "postgresql.target";
-      path = [ cfg.package.nodejs pkgs.git ]
+      # python3Minimal: browser sign-in (Connect a model) spawns `python3 -u -c <pty bridge>`; stdlib only.
+      path = [ cfg.package.nodejs pkgs.git pkgs.python3Minimal ]
         ++ lib.filter (p: p != null) (lib.mapAttrsToList (_: a: a.package or null) enabledAdapters);
 
       environment = {

@@ -16,7 +16,7 @@ Every agent runs as the system user `paperclip`, in the same unit, with the same
 
 ## Defaults that widen it
 
-- **yolo / skip-permissions are the adapter defaults.** Agents run tools without asking.
+- **yolo / skip-permissions are the adapter defaults.** Agents run tools without asking. They share the server's `PATH` (node, git, a minimal python3, the enabled adapter CLIs); interpreters are not a boundary, the unit sandbox is.
 - **Egress is unrestricted.** Agents can send anything they read anywhere. Hermes checks GitHub for updates.
 - **Disabled adapters are not a security boundary.** Disabling hides the type from agent creation; its code still
   ships in the package, and existing agents keep the type.

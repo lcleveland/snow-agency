@@ -175,7 +175,7 @@ Environment (fixed by the module unless noted):
 | `DATABASE_POOL_MAX`, `DATABASE_DEDICATED_CONNECTION_MAX` | `10`, `8` via `environment` (`mkDefault`) |
 | everything in `environment` | as given |
 
-`PATH` (`systemd.services.paperclip.path`): NixOS default service path (includes `systemd` for `systemd-notify`), the Node used by the package (the ACP shims `exec node`), `pkgs.git` (always; workspace services call git, as nixpkgs gitea does), and the `package` of each enabled adapter. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
+`PATH` (`systemd.services.paperclip.path`): NixOS default service path (includes `systemd` for `systemd-notify`), the Node used by the package (the ACP shims `exec node`), `pkgs.git` (always; workspace services call git, as nixpkgs gitea does), `pkgs.python3Minimal` (always; browser sign-in for the claude, codex and grok CLIs spawns a stdlib-only Python PTY bridge, [#26](https://github.com/lcleveland/snow-agency/issues/27)), and the `package` of each enabled adapter. ([Spec gaps found while compiling](https://github.com/lcleveland/snow-agency/issues/22))
 
 `ExecStart`: a `writeShellScript` that exports each present credential from `$CREDENTIALS_DIRECTORY`, then `exec node <package.deps>/node_modules/@paperclipai/server/dist/index.js` (the FOD path, as `bin/paperclip-server` uses; through the `lib/paperclip/node_modules` symlink the server's main-module guard fails and it exits 0 without starting) ([#15](https://github.com/lcleveland/snow-agency/issues/15)):
 
