@@ -138,6 +138,18 @@ let
       source ${./opencode-ollama-limits.sh}
     '';
   };
+  # Inline OpenCode config; only OpenCode reads it.
+  opencodeConfig = lib.optionalAttrs cfg.adapters.opencode_local.enable (
+    # Ollama provider so Add Agent lists every pulled model as ollama/<name>.
+    lib.optionalAttrs ollama.enable {
+      provider.ollama = {
+        npm = "@ai-sdk/openai-compatible";
+        name = "Ollama";
+        options.baseURL = "http://${ollamaHost}:${toString ollama.port}/v1";
+      };
+    } // lib.optionalAttrs (cfg.adapters.opencode_local.webSearch != null) {
+      websearch.provider = cfg.adapters.opencode_local.webSearch;
+    });
   adapterPath = type: a: if type == "opencode_local" && ollama.enable && a.package != null then opencodeOllamaLimits a.package else a.package or null;
   nullPackageAdapters = lib.attrNames (lib.filterAttrs (_: a: a ? package && a.package == null) enabledAdapters);
   adaptersFile = pkgs.writeText "paperclip-adapters.json"
@@ -320,7 +332,18 @@ in
     };
     adapters = lib.mapAttrs (type: package:
       { enable = lib.mkEnableOption "the `${type}` adapter (adds it to the allowlist and its CLI to `PATH`)"; }
-      // lib.optionalAttrs (package != null) { inherit package; }) adapterTypes;
+      // lib.optionalAttrs (package != null) { inherit package; }
+      // lib.optionalAttrs (type == "opencode_local") {
+        webSearch = lib.mkOption {
+          type = lib.types.nullOr (lib.types.enum [ "exa" "firecrawl" "parallel" "tavily" "tinyfish" "random" ]);
+          default = null;
+          example = "exa";
+          description = ''
+            Provider for OpenCode's built-in `websearch` tool, for every model including local ones. `exa`
+            works without a key (rate limited); put `<PROVIDER>_API_KEY` (e.g. `EXA_API_KEY`) in
+            `environmentFiles` for higher limits. null leaves OpenCode's default.'';
+        };
+      }) adapterTypes;
     browser = {
       enable = lib.mkEnableOption ''
         `paperclip-browser.service`: a headless Chromium behind Playwright MCP at
@@ -403,15 +426,8 @@ in
       PAPERCLIP_PG_DUMP_PATH = "${pkgs.postgresql_19 or pkgs.postgresql}/bin/pg_dump";
     } // lib.optionalAttrs cfg.claudeUsageBilled {
       PAPERCLIP_CLAUDE_USAGE_BILLED = "1";
-    } // lib.optionalAttrs (cfg.adapters.opencode_local.enable && ollama.enable) {
-      # Inline OpenCode provider so Add Agent lists every pulled Ollama model as ollama/<name>; only OpenCode reads it.
-      OPENCODE_CONFIG_CONTENT = builtins.toJSON {
-        provider.ollama = {
-          npm = "@ai-sdk/openai-compatible";
-          name = "Ollama";
-          options.baseURL = "http://${ollamaHost}:${toString ollama.port}/v1";
-        };
-      };
+    } // lib.optionalAttrs (opencodeConfig != { }) {
+      OPENCODE_CONFIG_CONTENT = builtins.toJSON opencodeConfig;
     });
 
     services.postgresql = lib.mkIf db.createLocally {

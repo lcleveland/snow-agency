@@ -81,6 +81,24 @@ Ollama serves: the loaded runner's (`/api/ps`), else the model's `num_ctx`, else
 never exceeds the model's maximum. Set `OLLAMA_CONTEXT_LENGTH` so the value is known before a model loads. A
 `limit` you put in `OPENCODE_CONFIG_CONTENT` yourself takes precedence. If Ollama is down, OpenCode runs unchanged.
 
+### Web search
+
+OpenCode has a built-in `websearch` tool that any model can call, local ones included. Pick its provider:
+
+<!-- eval: opencode-websearch -->
+```nix
+{
+  services.paperclip.adapters.opencode_local = { enable = true; webSearch = "exa"; };
+}
+```
+
+This adds `websearch.provider` to `OPENCODE_CONFIG_CONTENT`, so runs never stop at OpenCode's provider prompt.
+`exa` works without a key, but it is rate limited. For higher limits, put the provider's key (`EXA_API_KEY`,
+`TAVILY_API_KEY`, `FIRECRAWL_API_KEY`, `PARALLEL_API_KEY`, `TINYFISH_API_KEY`) in a file listed in
+`services.paperclip.environmentFiles`. Tavily also runs without a key, but in testing it returned HTTP 429 at once.
+`random` rotates among available providers when one is rate limited. Search queries go to the provider you pick,
+so they leave the host even when the model is local.
+
 ## Engines: ACP default, `cli` fallback
 
 claude and codex run through ACP by default. The ACP shims run the `claude` / `codex` from the unit `PATH`, so

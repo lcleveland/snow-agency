@@ -497,6 +497,18 @@ in
       (is "plain opencode on PATH" (lib.any (p: lib.getName p == "opencode") (svc c).path))
     ];
   };
+  opencodeWebSearch = {
+    config.services = { paperclip.adapters.opencode_local = { enable = true; webSearch = "exa"; }; ollama.enable = true; };
+    check = c: let j = builtins.fromJSON (env c).OPENCODE_CONFIG_CONTENT; in [
+      (clean c)
+      (eq "websearch provider" "exa" j.websearch.provider)
+      (eq "ollama provider kept" "Ollama" j.provider.ollama.name)
+    ];
+  };
+  opencodeWebSearchWithoutOllama = {
+    config.services.paperclip.adapters.opencode_local = { enable = true; webSearch = "tavily"; };
+    check = c: [ (eq "websearch only" { websearch.provider = "tavily"; } (builtins.fromJSON (env c).OPENCODE_CONFIG_CONTENT)) ];
+  };
   opencodeOllamaLimits = {
     config.services = { paperclip.adapters.opencode_local.enable = true; ollama = { enable = true; environmentVariables.OLLAMA_CONTEXT_LENGTH = "65536"; }; };
     check = c: let w = lib.findFirst (p: lib.getName p == "opencode-ollama-limits") null (svc c).path; in [
@@ -548,6 +560,10 @@ in
   docAdapterOverride = {
     config = docModule ../docs/adapters.md "adapter-override";
     check = c: [ (clean c) (is "kimi package on PATH" (lib.any (p: lib.getName p == "hello") (svc c).path)) ];
+  };
+  docOpencodeWebSearch = {
+    config = docModule ../docs/adapters.md "opencode-websearch";
+    check = c: [ (clean c) (eq "provider" "exa" (builtins.fromJSON (env c).OPENCODE_CONFIG_CONTENT).websearch.provider) ];
   };
   docOpencodeOllama = {
     config = docModule ../docs/adapters.md "opencode-ollama";
