@@ -132,11 +132,12 @@ All under `services.paperclip`. File options take absolute path strings outside 
 | `persistedPaths` | list of str, read-only | `[ "/var/lib/paperclip" ]` plus `services.postgresql.dataDir` when `createLocally` | What an impermanence host must persist. The module does not set persistence ([#26](https://github.com/lcleveland/snow-agency/issues/26)). |
 | `adapters.<type>.enable` | bool | `false` | Add `<type>` to the adapter allowlist (and its CLI to `PATH`). |
 | `adapters.<type>.package` | null or package | see [Adapter toggles](#adapter-toggles) | CLI put on the unit `PATH`. Only on types with a CLI. |
+| `adapters.opencode_local.webSearch` | null or one of `exa`, `firecrawl`, `parallel`, `tavily`, `tinyfish`, `random` | `null` | Sets `websearch.provider` in `OPENCODE_CONFIG_CONTENT` (with or without Ollama). Keys via `environmentFiles`. |
 | `browser.enable` | bool | `false` | `paperclip-browser.service` (user `paperclip`, server hardening, no `EnvironmentFile`): Playwright MCP, headless, full Chromium from `pkgs.playwright-driver.browsers-chromium`, `--shared-browser-context`, profile `/var/lib/paperclip/browser` via `PLAYWRIGHT_MCP_USER_DATA_DIR` (the nixpkgs wrapper ignores `--user-data-dir`). Plus root-only `paperclip-browser-login`. Agents get it as a Paperclip remote MCP connection, per agent. See [adapters](adapters.md#headless-browser). |
 | `browser.package` | package | `pkgs.playwright-mcp` | Playwright MCP server. |
 | `browser.port` | port | `8931` | Loopback port of the browser MCP. |
 
-`environment` module defaults (`mkDefault`): `DATABASE_POOL_MAX = "10"`, `DATABASE_DEDICATED_CONNECTION_MAX = "8"`; `OPENCODE_CONFIG_CONTENT` when OpenCode and Ollama are both enabled (see [Local models](#local-models-opencode-on-ollama)).
+`environment` module defaults (`mkDefault`): `DATABASE_POOL_MAX = "10"`, `DATABASE_DEDICATED_CONNECTION_MAX = "8"`; `OPENCODE_CONFIG_CONTENT` when OpenCode is enabled with Ollama or `webSearch` (see [Local models](#local-models-opencode-on-ollama)).
 
 There is no option for `master.key`, `config.json`, `workspaceDir`, or the system user name.
 
@@ -170,7 +171,7 @@ Environment (fixed by the module unless noted):
 | `PAPERCLIP_ADAPTERS_FILE` | store path of the generated adapters JSON (always set) |
 | `PAPERCLIP_CLAUDE_USAGE_BILLED` | `1` only when `claudeUsageBilled` is set (default off), via `environment` (`mkDefault`). The package patches the claude adapter (CLI `resolveClaudeBillingType`, ACP `resolveEnvBillingIdentity`, and the native runtime's managed Anthropic subscription identity; all read the service's `process.env`, because managed connections ignore host env, [#38](https://github.com/lcleveland/snow-agency/issues/38)) so browser-login runs are billed `subscription_overage` instead of `subscription`: Claude Code's reported cost (a list-price estimate) is kept, shown as subscription usage charges, and counts toward budgets. Correct only when all usage bills at API rates ([#36](https://github.com/lcleveland/snow-agency/issues/36)) |
 | `SHELL` | `${pkgs.bash}/bin/bash` (always). systemd sets it to the `paperclip` user's `nologin`, and agent shell tools (OpenCode, Claude Code) run `$SHELL`. The account keeps `nologin` ([#33](https://github.com/lcleveland/snow-agency/issues/33)) |
-| `OPENCODE_CONFIG_CONTENT` | OpenCode + Ollama only, via `environment` (`mkDefault`); see [Local models](#local-models-opencode-on-ollama) |
+| `OPENCODE_CONFIG_CONTENT` | OpenCode + Ollama or `webSearch` only, via `environment` (`mkDefault`); see [Local models](#local-models-opencode-on-ollama) |
 | `DATABASE_POOL_MAX`, `DATABASE_DEDICATED_CONNECTION_MAX` | `10`, `8` via `environment` (`mkDefault`) |
 | everything in `environment` | as given |
 
